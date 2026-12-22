@@ -1,0 +1,1841 @@
+<!doctype html>
+<html lang="de">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no" />
+  <title>NeuroLoop · Sequencer</title>
+  <script>
+    window.MathJax = {
+      tex: { inlineMath: [['$', '$'], ['\\(', '\\)']], displayMath: [['$$', '$$'], ['\\[', '\\]']] },
+      startup: { typeset: false }
+    };
+  </script>
+  <script defer src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-mml-chtml.js"></script>
+  <style>
+    :root {
+      --bg: #070912;
+      --panel: #0e1326;
+      --panel-2: #151c38;
+      --cyan: #22f3ff;
+      --magenta: #ff3ea5;
+      --solar: #ffb84d;
+      --text: #eef4ff;
+      --muted: #8a97bd;
+      --border: rgba(34, 243, 255, 0.24);
+    }
+    * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+    body {
+      margin: 0;
+      font-family: ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+      background: radial-gradient(circle at 15% 0%, rgba(255, 62, 165, 0.16), transparent 42%),
+                  radial-gradient(circle at 85% 10%, rgba(34, 243, 255, 0.15), transparent 45%),
+                  var(--bg);
+      color: var(--text);
+      padding: 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+      max-width: 980px;
+      margin-inline: auto;
+    }
+    header {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 12px 14px;
+    }
+    .header-top {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 10px;
+      width: 100%;
+    }
+    h1 {
+      margin: 0;
+      font-size: 1.05rem;
+      letter-spacing: 0.06em;
+      text-transform: uppercase;
+      background: linear-gradient(90deg, var(--cyan), var(--magenta), var(--solar));
+      -webkit-background-clip: text;
+      -webkit-text-fill-color: transparent;
+      line-height: 1.2;
+    }
+    .metrics { font-size: 0.78rem; color: var(--muted); display: flex; gap: 10px; flex-wrap: wrap; }
+    .help-btn {
+      width: 36px;
+      height: 36px;
+      min-height: 36px;
+      flex: 0 0 36px;
+      padding: 0;
+      border-radius: 999px;
+      border-color: var(--solar);
+      color: var(--solar);
+      font-size: 1rem;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+    }
+    .card {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+    .card-title {
+      font-size: 0.82rem;
+      text-transform: uppercase;
+      letter-spacing: 0.08em;
+      color: var(--cyan);
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+    .zoom-bar { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+    .zoom-bar button { padding: 5px 10px; font-size: 0.78rem; min-height: 34px; }
+    canvas#latent3d {
+      width: 100%;
+      height: 320px;
+      border-radius: 10px;
+      background: linear-gradient(180deg, #090d1d, #110b22);
+      border: 1px solid rgba(255, 62, 165, 0.28);
+      touch-action: none;
+      cursor: grab;
+    }
+    canvas#wave2d {
+      width: 100%;
+      height: 184px;
+      border-radius: 10px;
+      background: linear-gradient(180deg, #080c1b, #120d26);
+      border: 1px solid rgba(34, 243, 255, 0.26);
+      cursor: crosshair;
+      touch-action: none;
+    }
+    button, input[type="range"] { accent-color: var(--magenta); }
+    button {
+      background: var(--panel-2);
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 10px 12px;
+      min-height: 42px;
+      font-size: 0.84rem;
+      font-weight: 600;
+      cursor: pointer;
+      white-space: nowrap;
+    }
+    button:disabled { opacity: 0.45; cursor: not-allowed; }
+    button.primary {
+      background: linear-gradient(135deg, rgba(34, 243, 255, 0.22), rgba(255, 62, 165, 0.28));
+      border-color: var(--magenta);
+    }
+    button.toggle.on {
+      background: linear-gradient(135deg, rgba(255, 184, 77, 0.26), rgba(255, 62, 165, 0.28));
+      border-color: var(--solar);
+      color: #fff8e8;
+    }
+    .source-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 8px;
+      align-items: center;
+    }
+    .walk-grid {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr)) auto;
+      gap: 10px;
+      align-items: end;
+    }
+    .wave-toolbar {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+    .mode-group {
+      display: inline-flex;
+      gap: 6px;
+      flex-wrap: wrap;
+    }
+    .mode-btn { min-height: 34px; padding: 5px 10px; font-size: 0.78rem; }
+    .mode-btn.active-mode {
+      border-color: var(--solar);
+      color: #fff4d6;
+      box-shadow: 0 0 0 1px var(--solar);
+    }
+    .pan-row {
+      display: grid;
+      grid-template-columns: auto 1fr auto;
+      gap: 8px;
+      align-items: center;
+      font-size: 0.75rem;
+      color: var(--muted);
+    }
+    .pan-row input[type="range"] { width: 100%; margin: 0; }
+    .tracks-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+    .tracks-controls {
+      display: flex;
+      gap: 6px;
+      align-items: center;
+      flex-wrap: wrap;
+    }
+    .tracks-controls button { min-height: 34px; padding: 5px 10px; font-size: 0.78rem; }
+    .tracks-list {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .ctrl {
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+      min-width: 0;
+      font-size: 0.78rem;
+      color: var(--muted);
+    }
+    .ctrl span { display: flex; justify-content: space-between; gap: 6px; }
+    .ctrl span strong { color: var(--text); font-variant-numeric: tabular-nums; }
+    .ctrl input[type="range"] { width: 100%; margin: 0; }
+    .dual-box {
+      background: var(--panel-2);
+      border: 1px solid rgba(255, 62, 165, 0.32);
+      border-radius: 12px;
+      padding: 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .dual-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+      font-size: 0.8rem;
+    }
+    .dual-actions { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
+    .dual-actions button { min-height: 34px; padding: 5px 10px; font-size: 0.76rem; }
+    .dual-sliders {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 10px;
+    }
+    .pitch-presets {
+      display: grid;
+      grid-template-columns: repeat(5, minmax(0, 1fr));
+      gap: 6px;
+    }
+    .fx-list {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 10px;
+    }
+    .fx-box {
+      background: var(--panel-2);
+      border: 1px solid rgba(34, 243, 255, 0.16);
+      border-radius: 12px;
+      padding: 10px;
+      display: grid;
+      grid-template-columns: auto 1fr;
+      gap: 10px;
+      align-items: center;
+    }
+    .fx-sliders {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      min-width: 0;
+    }
+    .rate-bar {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .preset-group {
+      display: grid;
+      grid-template-columns: repeat(5, minmax(0, 1fr));
+      gap: 6px;
+    }
+    .preset-btn { padding: 8px 6px; min-height: 38px; font-size: 0.8rem; }
+    .preset-btn.active { border-color: var(--cyan); box-shadow: 0 0 0 1px var(--cyan); color: var(--cyan); }
+    .export-row {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+    .master-box {
+      background: var(--panel-2);
+      border: 1px solid rgba(255, 184, 77, 0.32);
+      border-radius: 12px;
+      padding: 12px;
+    }
+    .route-pill {
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 0.74rem;
+      color: var(--solar);
+      word-break: break-word;
+    }
+    .modal-backdrop {
+      position: fixed;
+      inset: 0;
+      background: rgba(3, 5, 12, 0.84);
+      backdrop-filter: blur(6px);
+      display: none;
+      align-items: center;
+      justify-content: center;
+      padding: 12px;
+      z-index: 50;
+    }
+    .modal-backdrop.open { display: flex; }
+    .modal-card {
+      width: 100%;
+      max-width: 780px;
+      max-height: 89vh;
+      overflow: hidden;
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      padding: 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+      box-shadow: 0 20px 60px rgba(0, 0, 0, 0.65);
+    }
+    .modal-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 10px;
+      border-bottom: 1px solid rgba(34, 243, 255, 0.16);
+      padding-bottom: 10px;
+      flex: 0 0 auto;
+    }
+    .modal-head h2 { margin: 0; font-size: 1.02rem; color: var(--cyan); }
+    .modal-article-scroll {
+      flex: 1 1 auto;
+      overflow-y: auto;
+      padding-right: 4px;
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+      background: var(--panel-2);
+      border: 1px solid rgba(255, 255, 255, 0.1);
+      border-radius: 14px;
+      padding: 16px;
+    }
+    .modal-section {
+      background: transparent;
+      border: none;
+      border-radius: 0;
+      padding: 0;
+      font-size: 0.85rem;
+      line-height: 1.6;
+      overflow: visible;
+    }
+    .modal-section + .modal-section {
+      border-top: 1px solid rgba(255, 255, 255, 0.1);
+      padding-top: 14px;
+    }
+    .modal-section h3 { margin: 0 0 7px 0; font-size: 0.84rem; color: var(--solar); text-transform: uppercase; letter-spacing: 0.06em; }
+    .modal-section p { margin: 0 0 8px 0; }
+    .modal-section p:last-child { margin-bottom: 0; }
+    .diagram-svg {
+      width: 100%;
+      height: auto;
+      display: block;
+      border-radius: 10px;
+      background: #080c1c;
+      border: 1px solid rgba(34, 243, 255, 0.22);
+    }
+    .param-table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 0.8rem;
+      margin-top: 8px;
+    }
+    .param-table th, .param-table td {
+      border: 1px solid rgba(255, 255, 255, 0.12);
+      padding: 6px 8px;
+      text-align: left;
+    }
+    .param-table th { color: var(--cyan); background: rgba(7, 9, 18, 0.55); }
+    @media (max-width: 640px) {
+      body { padding: 10px; gap: 10px; }
+      canvas#latent3d { height: 270px; }
+      canvas#wave2d { height: 164px; }
+      .walk-grid { grid-template-columns: 1fr; }
+      .walk-grid button { width: 100%; }
+      .dual-sliders { grid-template-columns: 1fr; }
+      .fx-list { grid-template-columns: 1fr; }
+      .export-row button { width: 100%; }
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="header-top">
+      <h1>NeuroLoop · Latent Sequencer</h1>
+      <button id="btnHelp" class="help-btn" type="button" title="Artikel, Mathematik & Architektur" aria-label="Artikel, Mathematik und Architektur anzeigen">?</button>
+    </div>
+    <div class="metrics" id="metrics">lade Zustand…</div>
+  </header>
+
+  <section class="card">
+    <div class="card-title">
+      <span>3D Rohwellen (16×16 = 256 pts/Slice)</span>
+      <div class="zoom-bar">
+        <span id="activeSliceLabel" style="color:var(--magenta)">Slice 0</span>
+        <button id="btnZoomOut" type="button">−</button>
+        <span id="zoomLabel" style="color:var(--solar);min-width:48px;text-align:center;">3.50×</span>
+        <button id="btnZoomIn" type="button">+</button>
+        <button id="btnZoomReset" type="button">Reset</button>
+      </div>
+    </div>
+    <canvas id="latent3d"></canvas>
+    <div class="route-pill" id="routeInfo">Route: —</div>
+  </section>
+
+  <section class="card">
+    <div class="card-title">Netzsteuerung &amp; Custom Walk</div>
+    <div class="source-grid">
+      <button id="btnLoadAudio" type="button">Loop neu laden</button>
+      <button id="btnPlaySource" class="primary" type="button" aria-label="Loop starten oder stoppen">▶️</button>
+    </div>
+    <div class="walk-grid">
+      <label class="ctrl"><span>Feedback Mix <strong id="mixVal">0.70</strong></span>
+        <input id="mixSlider" type="range" min="0" max="1" step="0.05" value="0.70" /></label>
+      <label class="ctrl"><span>Rank <strong id="rankVal">1</strong></span>
+        <input id="rankSlider" type="range" min="1" max="5" step="1" value="1" /></label>
+      <label class="ctrl"><span>Cooldown <strong id="cdVal">0.35</strong></span>
+        <input id="cdSlider" type="range" min="0" max="1.2" step="0.05" value="0.35" /></label>
+      <button class="primary" id="btnGenWalk" type="button">Walk berechnen</button>
+    </div>
+  </section>
+
+  <section class="card">
+    <div class="card-title">
+      <span>Generierter Loop · 2D Wellenform</span>
+      <div class="zoom-bar">
+        <span id="waveMeta" style="color:var(--solar);font-family:ui-monospace,monospace;">0.00s / 0.00s</span>
+        <button id="btnWaveZoomOut" type="button">−</button>
+        <span id="waveZoomLabel" style="color:var(--cyan);min-width:48px;text-align:center;">1.00×</span>
+        <button id="btnWaveZoomIn" type="button">+</button>
+        <button id="btnWaveZoomReset" type="button">1×</button>
+      </div>
+    </div>
+    <div class="wave-toolbar">
+      <div class="mode-group" id="waveModeGroup"></div>
+      <span id="pitchBuildStatus" style="font-size:0.75rem;color:var(--muted);">Pitch-Spuren: bereit</span>
+    </div>
+    <canvas id="wave2d"></canvas>
+    <div class="pan-row">
+      <button id="btnPanLeft" type="button" style="min-height:30px;padding:2px 8px;">◀</button>
+      <input id="wavePanSlider" type="range" min="0" max="1000" step="1" value="500" aria-label="Horizontal durch gezoomte Wellenform scrollen" />
+      <button id="btnPanRight" type="button" style="min-height:30px;padding:2px 8px;">▶</button>
+    </div>
+
+    <div class="tracks-header">
+      <span class="card-title" style="margin:0;">Pitch-Spuren (<span id="trackCountLabel">1</span> aktiv)</span>
+      <div class="tracks-controls">
+        <button id="btnRemoveTrack" type="button">− Spur</button>
+        <button id="btnAddTrack" class="primary" type="button">+ Spur</button>
+      </div>
+    </div>
+    <div class="tracks-list" id="tracksContainer"></div>
+
+    <div class="fx-list">
+      <div class="fx-box">
+        <button id="btnHallToggle" class="toggle on" type="button">Hall: AN</button>
+        <div class="fx-sliders">
+          <label class="ctrl"><span>Hall Mix <strong id="hallMixVal">0.35</strong></span>
+            <input id="hallMixSlider" type="range" min="0" max="1" step="0.02" value="0.35" /></label>
+        </div>
+      </div>
+      <div class="fx-box">
+        <button id="btnEchoToggle" class="toggle on" type="button">Echo: AN</button>
+        <div class="fx-sliders">
+          <label class="ctrl"><span>Echo Mix <strong id="echoMixVal">0.30</strong></span>
+            <input id="echoMixSlider" type="range" min="0" max="1" step="0.02" value="0.30" /></label>
+          <label class="ctrl"><span>Verzögerung <strong id="echoDelayVal">0.28 s</strong></span>
+            <input id="echoDelaySlider" type="range" min="60" max="10000" step="10" value="280" /></label>
+        </div>
+      </div>
+    </div>
+
+    <div class="rate-bar">
+      <div class="preset-group" id="ratePresets">
+        <button class="preset-btn" data-rate="0.5" type="button">0.5×</button>
+        <button class="preset-btn" data-rate="0.75" type="button">0.75×</button>
+        <button class="preset-btn active" data-rate="1.0" type="button">1.0×</button>
+        <button class="preset-btn" data-rate="1.25" type="button">1.25×</button>
+        <button class="preset-btn" data-rate="1.5" type="button">1.5×</button>
+      </div>
+      <label class="ctrl"><span>Wiedergabetempo <strong id="rateVal">1.00×</strong></span>
+        <input id="rateSlider" type="range" min="0.25" max="2.0" step="0.01" value="1.00" /></label>
+    </div>
+
+    <div class="export-row">
+      <span id="exportStatus" style="font-size:0.78rem;color:var(--muted);">Exportiert Loop inkl. Tempo, alle Pitch-Spuren, Hall, Echo &amp; Master</span>
+      <button id="btnExportWav" class="primary" type="button">WAV exportieren</button>
+    </div>
+
+    <div class="master-box">
+      <label class="ctrl"><span>Master Gain <strong id="masterVal">0.92</strong></span>
+        <input id="masterSlider" type="range" min="0" max="1.5" step="0.01" value="0.92" /></label>
+    </div>
+  </section>
+
+  <div id="helpModal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="helpTitle">
+    <div class="modal-card">
+      <div class="modal-head">
+        <h2 id="helpTitle">NeuroLoop · Artikel, Mathematik &amp; Architektur</h2>
+        <button id="btnCloseHelp" type="button">Schließen</button>
+      </div>
+
+      <div class="modal-article-scroll">
+        <div class="modal-section">
+          <h3>1. Was der Sequenzer kann &amp; Rolle des Neuronalen Netzes</h3>
+          <p>
+            <strong>NeuroLoop</strong> bettet Audio sequentiell in Stücken fester Größe in einem gemeinsamen, latenten Tensorraum und bildet so eine Nachbarschaft verwandter Muster, die geloopt werden können für coole Remixe oder Bausteine für Beats. Die Rohwelle $\mathcal{X}_n \in [-1,1]^{128 \times 128}$, wird in  3D-Blöcken $\mathcal{G} = \operatorname{Grid}_h \times \operatorname{Grid}_w$ in Fenster bzw. Kacheln der Größe $W_h \times W_w$ unterteilt. Größere Fenster $(W_h, W_w)$ erfassen längere zeitliche/spektrale Zusammenhänge (ruhigere, kohärente Loops), während kleinere Fenster feinere Transienten bewahren, aber bei Loops zu Kanten- oder Phasing-Artefakten neigen.
+          </p>
+          <p>
+            Das neuronale Netz bildet $\mathcal{X}_n$ über einen dichten LeakyReLU-Pfad und ein Forget-Gate ($\ge 0{,}25$) in den kompakten Latent-Tensor $\mathcal{H}_n \in \mathbb{R}^{4 \times 4}$ ab und dekodiert ihn linear in $\mathcal{X}_{n+1} \in \mathbb{R}^{128 \times 128}$ unter $\mathcal{L}_{\text{MSE}} + \mathcal{L}_{\text{decorr}} + \mathcal{L}_{\text{balance}}$.
+          </p>
+        </div>
+
+        <div class="modal-section">
+          <h3>2. Mathematik des Sequenzers &amp; Latent Walks</h3>
+          <p>
+            Mit Fensterdimensionen $W_h = \lceil 128 / \text{Grid}_h \rceil$ und $W_w = \lceil 128 / \text{Grid}_w \rceil$ (sowie Überlappungsfaktor $\beta \in [0,1)$) bestimmt $\text{Grid}_{h,w}$ sowohl die effektive Fensterspanne $\Delta t_w = W_w / f_s$ als auch die Kachelanzahl im Loop. Bei zu grobem $\text{Grid}_{h,w}$ sinkt die lokale Detailtreue beim Pitch-Shift; bei zu feinem Raster steigt die Übergangszahl und damit das Risiko für Sprünge im Walk.
+          </p>
+          <p>
+            Mit abgeflachtem Eingangstensor $\mathbf{x}_n = \operatorname{vec}(\mathcal{X}_n) \in \mathbb{R}^{16384}$, Latent-Zustand $\mathbf{h}_n = \operatorname{vec}(\mathcal{H}_n) \in \mathbb{R}^{16}$ und Gate-Tensor $\mathbf{g}_n = \max\!\big(0{,}25,\, \sigma(\mathbf{W}_g \mathbf{x}_n + \mathbf{b}_g)\big) \in [0{,}25, 1]^{16}$ lautet die Übergangsscore-Matrix $S_{u,v}$ für den Walk:
+          </p>
+          $$S_{u,v} = (1 - \alpha)\, s_{\text{lat}}(\mathbf{h}_u, \mathbf{h}_v) + \alpha\, \bar{g}_u\, s_{\text{fb}}(\mathbf{h}_u, \mathbf{h}_v) - \lambda_{\text{cd}}\, c_v, \qquad \bar{g}_u = \frac{1}{16}\sum_{i=1}^{16} g_{u,i}$$
+          <p>
+            Für Spur-Tensor $k$ gilt $\rho_k = 2^{o_k + \Delta\text{ct}_k / 1200}$; der Ausgangs-Tensor $\mathbf{y}(t)$ blendet $\mathcal{X}_n$ und aktivierte Pitch-Spuren mit Gate-Maske $\mathbb{I}_{[a_k, b_k]}(t)$ zusammen.
+          </p>
+        </div>
+
+        <div class="modal-section">
+          <h3>3. Memory Block &amp; Neuronale Verbindung</h3>
+          <p>
+            In der Fenster-Kaskade $\mathcal{F}_{i,j} \in \mathbb{R}^{W_h \times W_w}$ legen $(\text{Grid}_h, \text{Grid}_w)$ fest, wie viele Fenster pro Loop-Zyklus verkettet werden: ein kleines Grid (z. B. $4 \times 4$) erzeugt lange, glatte Loops mit geringer Schleifenfrequenz, während ein großes Grid (z. B. $16 \times 16$) kurze, dichte Loops mit stärkerer Modulation und höherem OLA-Crossfade-Bedarf liefert.
+          </p>
+          <svg class="diagram-svg" viewBox="0 0 720 220" role="img" aria-label="Diagramm des Memory Blocks und der neuronalen Verbindung">
+            <defs>
+              <marker id="arrCyan" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto">
+                <path d="M0,0 L8,4 L0,8 Z" fill="#22f3ff" />
+              </marker>
+              <marker id="arrMag" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto">
+                <path d="M0,0 L8,4 L0,8 Z" fill="#ff3ea5" />
+              </marker>
+              <marker id="arrSolar" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto">
+                <path d="M0,0 L8,4 L0,8 Z" fill="#ffb84d" />
+              </marker>
+            </defs>
+
+            <rect x="20" y="34" width="165" height="150" rx="10" fill="#121a35" stroke="#22f3ff" stroke-width="1.5" />
+            <text x="102" y="58" fill="#22f3ff" font-size="12" font-weight="700" text-anchor="middle">MEMORY BLOCK</text>
+            <rect x="36" y="72" width="133" height="24" rx="5" fill="#1c274d" stroke="rgba(34,243,255,0.4)" />
+            <text x="102" y="88" fill="#eef4ff" font-size="10.5" text-anchor="middle">X_n ∈ [-1,1]^(128×128)</text>
+            <rect x="36" y="104" width="133" height="24" rx="5" fill="#1c274d" stroke="rgba(255,62,165,0.4)" />
+            <text x="102" y="120" fill="#ff9fd0" font-size="10.5" text-anchor="middle">Latent H_n ∈ R^(4×4)</text>
+            <rect x="36" y="136" width="133" height="34" rx="5" fill="#1c274d" stroke="rgba(255,184,77,0.45)" />
+            <text x="102" y="157" fill="#ffe0a6" font-size="10.5" text-anchor="middle">c_v &amp; Route (Z_n→Z_n+1)</text>
+
+            <rect x="265" y="46" width="185" height="126" rx="10" fill="#1d1332" stroke="#ff3ea5" stroke-width="1.5" />
+            <text x="357" y="70" fill="#ff9fd0" font-size="12" font-weight="700" text-anchor="middle">NEURONALES NETZ</text>
+            <circle cx="305" cy="108" r="10" fill="#22f3ff" opacity="0.85" />
+            <circle cx="305" cy="142" r="10" fill="#22f3ff" opacity="0.85" />
+            <circle cx="362" cy="112" r="11" fill="#ff3ea5" opacity="0.9" />
+            <circle cx="362" cy="144" r="11" fill="#ff3ea5" opacity="0.9" />
+            <circle cx="416" cy="128" r="12" fill="#ffb84d" opacity="0.95" />
+            <line x1="315" y1="108" x2="351" y2="112" stroke="#eef4ff" stroke-opacity="0.45" />
+            <line x1="315" y1="108" x2="351" y2="144" stroke="#eef4ff" stroke-opacity="0.3" />
+            <line x1="315" y1="142" x2="351" y2="112" stroke="#eef4ff" stroke-opacity="0.3" />
+            <line x1="315" y1="142" x2="351" y2="144" stroke="#eef4ff" stroke-opacity="0.45" />
+            <line x1="373" y1="112" x2="404" y2="128" stroke="#ffb84d" stroke-opacity="0.7" />
+            <line x1="373" y1="144" x2="404" y2="128" stroke="#ffb84d" stroke-opacity="0.7" />
+
+            <rect x="528" y="54" width="172" height="110" rx="10" fill="#121c2e" stroke="#ffb84d" stroke-width="1.5" />
+            <text x="614" y="78" fill="#ffe0a6" font-size="12" font-weight="700" text-anchor="middle">SEQUENCER BUS</text>
+            <text x="614" y="104" fill="#eef4ff" font-size="10.5" text-anchor="middle">K Pitch-Spuren (OLA)</text>
+            <text x="614" y="126" fill="#8ef9ff" font-size="10.5" text-anchor="middle">Hall + Echo (≤ 10 s)</text>
+            <text x="614" y="148" fill="#ffb84d" font-size="10.5" text-anchor="middle">Master &amp; WAV Export</text>
+
+            <line x1="185" y1="110" x2="262" y2="110" stroke="#22f3ff" stroke-width="2" marker-end="url(#arrCyan)" />
+            <line x1="450" y1="110" x2="525" y2="110" stroke="#ffb84d" stroke-width="2" marker-end="url(#arrSolar)" />
+            <path d="M 357,172 C 357,208 102,208 102,186" fill="none" stroke="#ff3ea5" stroke-width="2" stroke-dasharray="5,4" marker-end="url(#arrMag)" />
+            <text x="232" y="201" fill="#ff9fd0" font-size="10" text-anchor="middle">Gate g_n(≥0.25) &amp; Mix α</text>
+          </svg>
+        </div>
+
+        <div class="modal-section">
+          <h3>4. Parameteranzahl &amp; Berechnung (803.120 Weights)</h3>
+          <p>
+            Die Fenstergröße und Größe des latenten Tensorraums bestimmen die Parameteranzahl. Mit $D_{\text{in}} = 128 \cdot 128 = 16{.}384$ und $D_{\text{lat}} = 4 \cdot 4 = 16$ bleibt die Gesamtparameterzahl der dichten Tensor-Kontraktionen unverändert, während $\text{Grid}_h \times \text{Grid}_w$ die Fenstergröße $(W_h, W_w) = (128/\text{Grid}_h, 128/\text{Grid}_w)$ für die Loop-Segmentierung festlegt:
+          </p>
+          $$N_{\text{params}} = \underbrace{\big(D_{\text{lat}} D_{\text{in}} + D_{\text{lat}}\big)}_{\text{LeakyReLU-Pfad}} + \underbrace{\big(D_{\text{lat}} D_{\text{in}} + D_{\text{lat}}\big)}_{\text{Forget-Gate}} + \underbrace{\big(D_{\text{in}} D_{\text{lat}} + D_{\text{in}}\big)}_{\text{Linearer Decoder}} + \Delta_{\text{head}} = 803{.}120$$
+          <p>
+            Folgen für Loops: Eine kleine Fensterfläche $W_h \cdot W_w$ (großes $\text{Grid}_{h,w}$) zerlegt den Loop in viele kurze, schnelle Wiederholungen mit höherer Kanten- und Click-Neigung; eine große Fensterfläche (kleines $\text{Grid}_{h,w}$) glättet den Loop-Verlauf, reduziert aber die lokale Transienten-Schärfe beim Pitch-Tracking. Aktiver Status aus <code>/api/state</code>: <strong id="modelDimSummary">unbekannt</strong>.
+          </p>
+          <table class="param-table">
+            <thead>
+              <tr>
+                <th>Tensor-Block</th>
+                <th>Tensor-Dimensionen</th>
+                <th>Parameter</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td>Dense LeakyReLU</td>
+                <td>$\mathbf{W}_{\text{enc}} \in \mathbb{R}^{16 \times 16384},\; \mathbf{b}_{\text{enc}} \in \mathbb{R}^{16}$</td>
+                <td>$16 \cdot 16384 + 16 = 262{.}160$</td>
+              </tr>
+              <tr>
+                <td>Forget-Gate ($\min = 0{,}25$)</td>
+                <td>$\mathbf{W}_g \in \mathbb{R}^{16 \times 16384},\; \mathbf{b}_g \in \mathbb{R}^{16}$</td>
+                <td>$16 \cdot 16384 + 16 = 262{.}160$</td>
+              </tr>
+              <tr>
+                <td>Linear Dense Decoder</td>
+                <td>$\mathbf{W}_{\text{dec}} \in \mathbb{R}^{16384 \times 16},\; \mathbf{b}_{\text{dec}} \in \mathbb{R}^{16384}$</td>
+                <td>$16384 \cdot 16 + 16384 = 278{.}528$</td>
+              </tr>
+              <tr>
+                <td>Rest / Kopf-Offset $\Delta_{\text{head}}$</td>
+                <td>$803{.}120 - 802{.}848$ (z. B. Zusatz-Bias/Norm)</td>
+                <td>$272$</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const CUSTOM_AUDIO_FILE = "rollout_latent_walk_custom.wav";
+    const INITIAL_ZOOM = 3.5;
+    const MAX_PITCH_TRACKS = 8;
+    const ECHO_MAX_SEC = 10.5;
+    const TRACK_PALETTE = [
+      { hex: "#ff3ea5", rgba: "rgba(255, 62, 165, 0.16)", border: "rgba(255, 62, 165, 0.36)", text: "#ff9fd0" },
+      { hex: "#22f3ff", rgba: "rgba(34, 243, 255, 0.15)", border: "rgba(34, 243, 255, 0.36)", text: "#8ef9ff" },
+      { hex: "#ffb84d", rgba: "rgba(255, 184, 77, 0.15)", border: "rgba(255, 184, 77, 0.38)", text: "#ffe0a6" },
+      { hex: "#9d7bff", rgba: "rgba(157, 123, 255, 0.16)", border: "rgba(157, 123, 255, 0.38)", text: "#cbbaff" },
+      { hex: "#4dffb8", rgba: "rgba(77, 255, 184, 0.15)", border: "rgba(77, 255, 184, 0.36)", text: "#a8ffe0" },
+      { hex: "#ff7a59", rgba: "rgba(255, 122, 89, 0.16)", border: "rgba(255, 122, 89, 0.38)", text: "#ffb9a8" },
+      { hex: "#7cc6fe", rgba: "rgba(124, 198, 254, 0.15)", border: "rgba(124, 198, 254, 0.36)", text: "#bfe3ff" },
+      { hex: "#f472b6", rgba: "rgba(244, 114, 182, 0.16)", border: "rgba(244, 114, 182, 0.38)", text: "#fbcfe8" },
+    ];
+
+    let waveW = 16;
+    let waveH = 16;
+    let nextTrackId = 2;
+
+    function createTrack(id, colorIdx, octaves = 1.0, gainVal = 0.95, rangeStartSec = 0, rangeEndSec = 1.0) {
+      return {
+        id,
+        colorIdx: colorIdx % TRACK_PALETTE.length,
+        enabled: true,
+        octaves,
+        fineCents: 0,
+        gainVal,
+        rangeStartSec,
+        rangeEndSec,
+        buf: null,
+        bufKey: "",
+        node: null,
+        gainNode: null,
+        timer: null,
+        token: 0,
+      };
+    }
+
+    const state = {
+      data: null,
+      audioCtx: null,
+      sourceBuf: null,
+      sourceNode: null,
+      masterGain: null,
+      hallWet: null,
+      echoNode: null,
+      echoFb: null,
+      echoWet: null,
+      irBuffer: null,
+      _convolver: null,
+      hallEnabled: true,
+      echoEnabled: true,
+      echoDelayMs: 280,
+      masterGainVal: 0.92,
+      playbackRate: 1.0,
+      isLoopPlaying: false,
+      loopOffsetSec: 0,
+      loopStartedAtCtx: 0,
+      waveMode: "scrub",
+      waveZoom: 1.0,
+      waveCenterFrac: 0.5,
+      wavePointers: new Map(),
+      wavePinchStartDist: 0,
+      wavePinchStartZoom: 1.0,
+      lastWaveX: 0,
+      dragAction: null,
+      dragTrackId: null,
+      rangeAnchorSec: 0,
+      overlayGateActive: false,
+      tracks: [
+        createTrack(1, 0, 1.0, 0.95, 0, 1.0),
+      ],
+      rotX: 0.45,
+      rotY: 0.65,
+      velX: 0,
+      velY: 0,
+      zoom: INITIAL_ZOOM,
+      pointers: new Map(),
+      pinchStartDist: 0,
+      pinchStartZoom: INITIAL_ZOOM,
+      dragging: false,
+      lastX: 0,
+      lastY: 0,
+      moved: false,
+      projectedNodes: [],
+      activeSlice: 0,
+    };
+
+    const $ = (id) => document.getElementById(id);
+    const getTrack = (id) => state.tracks.find((t) => t.id === id);
+    const getTrackPalette = (t) => TRACK_PALETTE[t.colorIdx % TRACK_PALETTE.length];
+
+    function updateModelDimSummary() {
+      const hVecs = state.data?.h_vecs;
+      const dh = Array.isArray(hVecs) && Array.isArray(hVecs[0]) ? hVecs[0].length : null;
+      const el = $("modelDimSummary");
+      if (!el) return;
+      const core = 2 * (16 * 16384 + 16) + (16384 * 16 + 16384);
+      if (!dh) {
+        el.textContent = `Referenz N = 803.120 (Kern ${core.toLocaleString("de-DE")} + Δ_head 272)`;
+        return;
+      }
+      el.textContent = `d_h = ${dh} · Referenz N = 803.120 (Kern ${core.toLocaleString("de-DE")} + Δ_head 272)`;
+    }
+
+    function getWalkSteps() {
+      const slices = Number(state.data?.slices);
+      if (Number.isFinite(slices) && slices >= 4) return Math.round(slices);
+      return 60;
+    }
+
+    function getTrackRatio(t) {
+      const semitones = t.octaves * 12 + t.fineCents / 100;
+      return Math.pow(2, semitones / 12);
+    }
+
+    function setZoom(next) {
+      state.zoom = Math.max(0.45, Math.min(5.0, next));
+      $("zoomLabel").textContent = `${state.zoom.toFixed(2)}×`;
+    }
+
+    function getWaveViewSpanFrac() {
+      return 1 / Math.max(1, state.waveZoom);
+    }
+
+    function getWaveViewRange() {
+      const span = getWaveViewSpanFrac();
+      const startFrac = Math.max(0, Math.min(1 - span, state.waveCenterFrac - span * 0.5));
+      return { startFrac, endFrac: startFrac + span, span };
+    }
+
+    function syncWavePanSlider() {
+      const view = getWaveViewRange();
+      const maxStart = Math.max(1e-6, 1 - view.span);
+      const ratio = view.span >= 0.9999 ? 0.5 : view.startFrac / maxStart;
+      $("wavePanSlider").value = String(Math.round(ratio * 1000));
+      $("wavePanSlider").disabled = view.span >= 0.9999;
+      $("btnPanLeft").disabled = view.span >= 0.9999 || view.startFrac <= 1e-4;
+      $("btnPanRight").disabled = view.span >= 0.9999 || view.endFrac >= 1 - 1e-4;
+    }
+
+    function setWavePanByStartFrac(startFrac) {
+      const span = getWaveViewSpanFrac();
+      const clampedStart = Math.max(0, Math.min(1 - span, startFrac));
+      state.waveCenterFrac = clampedStart + span * 0.5;
+      syncWavePanSlider();
+    }
+
+    function setWaveZoom(nextZoom, anchorFrac = null) {
+      const prev = getWaveViewRange();
+      const clampedZoom = Math.max(1.0, Math.min(64.0, nextZoom));
+      const nextSpan = 1 / clampedZoom;
+      const focus = anchorFrac == null ? state.waveCenterFrac : Math.max(0, Math.min(1, anchorFrac));
+      const rel = prev.span < 1 ? (focus - prev.startFrac) / prev.span : 0.5;
+      const nextStart = Math.max(0, Math.min(1 - nextSpan, focus - rel * nextSpan));
+      state.waveZoom = clampedZoom;
+      state.waveCenterFrac = nextStart + nextSpan * 0.5;
+      $("waveZoomLabel").textContent = `${state.waveZoom.toFixed(2)}×`;
+      syncWavePanSlider();
+    }
+
+    function createImpulseResponse(ctx, seconds = 1.8) {
+      const irLen = Math.floor(ctx.sampleRate * seconds);
+      const ir = ctx.createBuffer(1, irLen, ctx.sampleRate);
+      const ch = ir.getChannelData(0);
+      for (let i = 0; i < irLen; i++) {
+        ch[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / irLen, 2.2);
+      }
+      return ir;
+    }
+
+    function attachTrackGainNode(t, ctx) {
+      if (!ctx || t.gainNode) return;
+      const g = ctx.createGain();
+      g.gain.value = 0;
+      g.connect(state.masterGain);
+      g.connect(state._convolver);
+      g.connect(state.echoNode);
+      t.gainNode = g;
+    }
+
+    function ensureAudio() {
+      if (state.audioCtx) {
+        for (const t of state.tracks) attachTrackGainNode(t, state.audioCtx);
+        return state.audioCtx;
+      }
+      const ctx = new (window.AudioContext || window.webkitAudioContext)();
+
+      const masterGain = ctx.createGain();
+      masterGain.gain.value = state.masterGainVal;
+      masterGain.connect(ctx.destination);
+
+      const irBuffer = createImpulseResponse(ctx, 1.8);
+      const convolver = ctx.createConvolver();
+      convolver.buffer = irBuffer;
+      const hallWet = ctx.createGain();
+      hallWet.gain.value = state.hallEnabled ? parseFloat($("hallMixSlider").value) : 0;
+      convolver.connect(hallWet);
+      hallWet.connect(masterGain);
+
+      const echoNode = ctx.createDelay(ECHO_MAX_SEC);
+      echoNode.delayTime.value = state.echoDelayMs / 1000;
+      const echoFb = ctx.createGain();
+      echoFb.gain.value = 0.44;
+      const echoWet = ctx.createGain();
+      echoWet.gain.value = state.echoEnabled ? parseFloat($("echoMixSlider").value) : 0;
+      echoNode.connect(echoFb);
+      echoFb.connect(echoNode);
+      echoNode.connect(echoWet);
+      echoWet.connect(masterGain);
+
+      state.audioCtx = ctx;
+      state.masterGain = masterGain;
+      state.hallWet = hallWet;
+      state.echoNode = echoNode;
+      state.echoFb = echoFb;
+      state.echoWet = echoWet;
+      state.irBuffer = irBuffer;
+      state._convolver = convolver;
+
+      for (const t of state.tracks) attachTrackGainNode(t, ctx);
+      return ctx;
+    }
+
+    function computeRms(arr) {
+      let s = 0;
+      for (let i = 0; i < arr.length; i++) s += arr[i] * arr[i];
+      return Math.sqrt(s / Math.max(1, arr.length));
+    }
+
+    function pitchShiftBufferOLA(srcBuf, ratio) {
+      const sr = srcBuf.sampleRate;
+      const src = srcBuf.getChannelData(0);
+      const len = src.length;
+      if (Math.abs(ratio - 1.0) < 1e-4) return new Float32Array(src);
+
+      const pitchedLen = Math.max(1, Math.round(len / ratio));
+      const pitched = new Float32Array(pitchedLen);
+      for (let i = 0; i < pitchedLen; i++) {
+        const pos = i * ratio;
+        const i0 = Math.floor(pos);
+        const i1 = Math.min(len - 1, i0 + 1);
+        const frac = pos - i0;
+        pitched[i] = src[i0] * (1 - frac) + src[i1] * frac;
+      }
+
+      const out = new Float32Array(len);
+      const norm = new Float32Array(len);
+      const winSize = Math.min(2048, Math.max(256, Math.round(sr * 0.045)));
+      const hopOut = Math.max(64, Math.floor(winSize / 2));
+      const win = new Float32Array(winSize);
+      for (let i = 0; i < winSize; i++) {
+        win[i] = 0.5 - 0.5 * Math.cos((2 * Math.PI * i) / (winSize - 1));
+      }
+
+      const repeats = Math.max(1, Math.ceil(len / pitchedLen));
+      for (let outPos = 0; outPos < len; outPos += hopOut) {
+        const srcBase = (outPos * (pitchedLen / len)) % pitchedLen;
+        for (let r = 0; r < (ratio > 1 ? 1 : repeats); r++) {
+          const center = (srcBase + r * pitchedLen) % pitchedLen;
+          for (let i = 0; i < winSize; i++) {
+            const dst = outPos + i;
+            if (dst >= len) break;
+            const srcIdx = Math.floor((center + i - winSize * 0.5 + pitchedLen * 4) % pitchedLen);
+            const w = win[i];
+            out[dst] += pitched[srcIdx] * w;
+            norm[dst] += w;
+          }
+        }
+      }
+
+      for (let i = 0; i < len; i++) {
+        if (norm[i] > 1e-5) out[i] /= norm[i];
+      }
+
+      const srcRms = computeRms(src);
+      const outRms = computeRms(out);
+      if (outRms > 1e-5 && srcRms > 1e-5) {
+        const comp = Math.min(2.5, srcRms / outRms);
+        for (let i = 0; i < len; i++) {
+          out[i] = Math.max(-1, Math.min(1, out[i] * comp));
+        }
+      }
+      return out;
+    }
+
+    function updatePitchStatusLabel() {
+      if (!state.tracks.length) {
+        $("pitchBuildStatus").textContent = "Pitch-Spuren: keine";
+        return;
+      }
+      const parts = state.tracks.map((t) => `S${t.id}:${getTrackRatio(t).toFixed(2)}×`);
+      $("pitchBuildStatus").textContent = parts.join(" · ");
+    }
+
+    function scheduleTrackPitchBuild(trackId, immediate = false) {
+      const t = getTrack(trackId);
+      if (!t || !state.sourceBuf) return;
+      const ratio = getTrackRatio(t);
+      const key = `${state.sourceBuf.length}:${ratio.toFixed(5)}`;
+      if (t.buf && t.bufKey === key) {
+        updatePitchStatusLabel();
+        return;
+      }
+      if (t.timer) clearTimeout(t.timer);
+      const run = () => {
+        const token = ++t.token;
+        $("pitchBuildStatus").textContent = `Spur ${t.id}: rechne ${ratio.toFixed(2)}×…`;
+        const ctx = ensureAudio();
+        const shifted = pitchShiftBufferOLA(state.sourceBuf, ratio);
+        if (token !== t.token) return;
+        const buf = ctx.createBuffer(1, shifted.length, state.sourceBuf.sampleRate);
+        buf.getChannelData(0).set(shifted);
+        t.buf = buf;
+        t.bufKey = key;
+        updatePitchStatusLabel();
+        if (state.isLoopPlaying) {
+          startLoopAt(getCurrentLoopPosSec());
+        }
+      };
+      if (immediate) run();
+      else t.timer = setTimeout(run, 110);
+    }
+
+    function isPosInTrackRange(t, posSec) {
+      const a = Math.min(t.rangeStartSec, t.rangeEndSec);
+      const b = Math.max(t.rangeStartSec, t.rangeEndSec);
+      return (b - a) > 0.02 && posSec >= a && posSec <= b;
+    }
+
+    function updateOverlayGate(posSec) {
+      if (!state.audioCtx) return;
+      let anyActive = false;
+      const now = state.audioCtx.currentTime;
+      for (const t of state.tracks) {
+        if (!t.gainNode) continue;
+        const active = state.isLoopPlaying && t.enabled && isPosInTrackRange(t, posSec);
+        if (active) anyActive = true;
+        t.gainNode.gain.setTargetAtTime(active ? t.gainVal : 0, now, 0.015);
+      }
+      state.overlayGateActive = anyActive;
+    }
+
+    function updateSliceRangeLabels() {
+      const dur = state.sourceBuf?.duration || 0;
+      for (const t of state.tracks) {
+        const a = Math.max(0, Math.min(t.rangeStartSec, dur));
+        const b = Math.max(0, Math.min(t.rangeEndSec, dur));
+        const el = document.getElementById(`sliceRange${t.id}Label`);
+        if (el) el.textContent = `${Math.min(a, b).toFixed(2)}s – ${Math.max(a, b).toFixed(2)}s`;
+        const ratioEl = document.getElementById(`pitchRatio${t.id}Label`);
+        if (ratioEl) ratioEl.textContent = `${getTrackRatio(t).toFixed(2)}×`;
+      }
+    }
+
+    function renderModeButtons() {
+      const group = $("waveModeGroup");
+      group.innerHTML = "";
+
+      const scrubBtn = document.createElement("button");
+      scrubBtn.type = "button";
+      scrubBtn.className = `mode-btn${state.waveMode === "scrub" ? " active active-mode" : ""}`;
+      scrubBtn.textContent = "Modus: Scrub";
+      scrubBtn.onclick = () => { state.waveMode = "scrub"; renderModeButtons(); };
+      group.appendChild(scrubBtn);
+
+      for (const t of state.tracks) {
+        const pal = getTrackPalette(t);
+        const modeId = `range-${t.id}`;
+        const btn = document.createElement("button");
+        btn.type = "button";
+        const active = state.waveMode === modeId;
+        btn.className = `mode-btn${active ? " active-mode" : ""}`;
+        btn.textContent = `Bereich Spur ${t.id}`;
+        btn.style.borderColor = active ? pal.hex : pal.border;
+        btn.style.color = active ? "#ffffff" : pal.text;
+        btn.onclick = () => { state.waveMode = modeId; renderModeButtons(); };
+        group.appendChild(btn);
+      }
+    }
+
+    function renderTracksUI() {
+      $("trackCountLabel").textContent = String(state.tracks.length);
+      $("btnRemoveTrack").disabled = state.tracks.length <= 0;
+      $("btnAddTrack").disabled = state.tracks.length >= MAX_PITCH_TRACKS;
+
+      const container = $("tracksContainer");
+      container.innerHTML = "";
+
+      for (const t of state.tracks) {
+        const pal = getTrackPalette(t);
+        const box = document.createElement("div");
+        box.className = "dual-box";
+        box.style.borderColor = pal.border;
+
+        const dur = state.sourceBuf?.duration || 0;
+        const a = Math.max(0, Math.min(t.rangeStartSec, dur));
+        const b = Math.max(0, Math.min(t.rangeEndSec, dur));
+
+        box.innerHTML = `
+          <div class="dual-head">
+            <span><strong style="color:${pal.text}">Pitch-Spur ${t.id}</strong> · <span id="sliceRange${t.id}Label" style="color:${pal.text};font-family:ui-monospace,monospace;">${Math.min(a, b).toFixed(2)}s – ${Math.max(a, b).toFixed(2)}s</span> · <span id="pitchRatio${t.id}Label" style="color:var(--solar);font-family:ui-monospace,monospace;">${getTrackRatio(t).toFixed(2)}×</span></span>
+            <div class="dual-actions">
+              <button type="button" class="toggle ${t.enabled ? "on" : ""}" data-act="toggle">${t.enabled ? `Spur ${t.id}: AN` : `Spur ${t.id}: AUS`}</button>
+              <button type="button" data-act="focus">Bereich wählen</button>
+              <button type="button" data-act="reset">Reset</button>
+              <button type="button" data-act="delete">✕</button>
+            </div>
+          </div>
+          <div class="dual-sliders">
+            <label class="ctrl"><span>Oktaven <strong id="oct${t.id}Val">${t.octaves >= 0 ? "+" : ""}${t.octaves.toFixed(2)} okt</strong></span>
+              <input data-role="oct" type="range" min="-2" max="2" step="0.01" value="${t.octaves}" /></label>
+            <label class="ctrl"><span>Fein-Pitch <strong id="cents${t.id}Val">${t.fineCents >= 0 ? "+" : ""}${Math.round(t.fineCents)} ct</strong></span>
+              <input data-role="cents" type="range" min="-1200" max="1200" step="1" value="${t.fineCents}" /></label>
+            <label class="ctrl"><span>Lautstärke <strong id="track${t.id}Val">${t.gainVal.toFixed(2)}</strong></span>
+              <input data-role="gain" type="range" min="0" max="1.5" step="0.02" value="${t.gainVal}" /></label>
+          </div>
+          <div class="pitch-presets">
+            <button class="preset-btn" data-oct="-2" data-cents="0" type="button">−2 Okt</button>
+            <button class="preset-btn" data-oct="-1" data-cents="0" type="button">−1 Okt</button>
+            <button class="preset-btn" data-oct="0" data-cents="0" type="button">0</button>
+            <button class="preset-btn" data-oct="1" data-cents="0" type="button">+1 Okt</button>
+            <button class="preset-btn" data-oct="2" data-cents="0" type="button">+2 Okt</button>
+          </div>
+        `;
+
+        box.querySelector('[data-act="toggle"]').onclick = () => {
+          t.enabled = !t.enabled;
+          renderTracksUI();
+          syncFxParams();
+        };
+        box.querySelector('[data-act="focus"]').onclick = () => {
+          state.waveMode = `range-${t.id}`;
+          renderModeButtons();
+        };
+        box.querySelector('[data-act="reset"]').onclick = () => {
+          const d = state.sourceBuf?.duration || 0;
+          t.rangeStartSec = 0;
+          t.rangeEndSec = Math.min(d, Math.max(0.7, d * 0.2));
+          updateSliceRangeLabels();
+          updateOverlayGate(getCurrentLoopPosSec());
+        };
+        box.querySelector('[data-act="delete"]').onclick = () => {
+          removeTrackById(t.id);
+        };
+
+        const octInput = box.querySelector('[data-role="oct"]');
+        const centsInput = box.querySelector('[data-role="cents"]');
+        const gainInput = box.querySelector('[data-role="gain"]');
+
+        octInput.oninput = (e) => {
+          t.octaves = parseFloat(e.target.value);
+          document.getElementById(`oct${t.id}Val`).textContent = `${t.octaves >= 0 ? "+" : ""}${t.octaves.toFixed(2)} okt`;
+          updateSliceRangeLabels();
+          updatePitchStatusLabel();
+          scheduleTrackPitchBuild(t.id, false);
+        };
+        centsInput.oninput = (e) => {
+          t.fineCents = parseFloat(e.target.value);
+          document.getElementById(`cents${t.id}Val`).textContent = `${t.fineCents >= 0 ? "+" : ""}${Math.round(t.fineCents)} ct`;
+          updateSliceRangeLabels();
+          updatePitchStatusLabel();
+          scheduleTrackPitchBuild(t.id, false);
+        };
+        gainInput.oninput = (e) => {
+          t.gainVal = parseFloat(e.target.value);
+          document.getElementById(`track${t.id}Val`).textContent = t.gainVal.toFixed(2);
+          updateOverlayGate(getCurrentLoopPosSec());
+        };
+
+        box.querySelectorAll(".pitch-presets .preset-btn").forEach((btn) => {
+          const o = parseFloat(btn.dataset.oct);
+          const c = parseFloat(btn.dataset.cents);
+          if (Math.abs(o - t.octaves) < 0.03 && Math.abs(c - t.fineCents) < 5) btn.classList.add("active");
+          btn.onclick = () => {
+            t.octaves = o;
+            t.fineCents = c;
+            renderTracksUI();
+            syncFxParams();
+            scheduleTrackPitchBuild(t.id, true);
+          };
+        });
+
+        container.appendChild(box);
+      }
+
+      renderModeButtons();
+    }
+
+    function addTrack() {
+      if (state.tracks.length >= MAX_PITCH_TRACKS) return;
+      const id = nextTrackId++;
+      const dur = state.sourceBuf?.duration || 10;
+      const idx = state.tracks.length;
+      const start = Math.min(dur * 0.9, (idx * 0.18) * dur);
+      const end = Math.min(dur, start + Math.max(0.7, dur * 0.15));
+      const presets = [1.0, 0.58, -1.0, 1.5, -0.42, 2.0, 0.33, -0.58];
+      const t = createTrack(id, idx, presets[idx % presets.length], 0.65, start, end);
+      state.tracks.push(t);
+      if (state.audioCtx) attachTrackGainNode(t, state.audioCtx);
+      state.waveMode = `range-${t.id}`;
+      renderTracksUI();
+      updatePitchStatusLabel();
+      if (state.sourceBuf) scheduleTrackPitchBuild(t.id, true);
+      if (state.isLoopPlaying) startLoopAt(getCurrentLoopPosSec());
+    }
+
+    function removeTrackById(id) {
+      const idx = state.tracks.findIndex((t) => t.id === id);
+      if (idx === -1) return;
+      const [removed] = state.tracks.splice(idx, 1);
+      if (removed.timer) clearTimeout(removed.timer);
+      if (removed.node) { try { removed.node.stop(); } catch (_) {} removed.node.disconnect(); }
+      if (removed.gainNode) removed.gainNode.disconnect();
+      if (state.waveMode === `range-${id}`) state.waveMode = "scrub";
+      renderTracksUI();
+      updatePitchStatusLabel();
+      updateOverlayGate(getCurrentLoopPosSec());
+    }
+
+    function syncFxParams() {
+      if (state.audioCtx) {
+        const hallMix = parseFloat($("hallMixSlider").value);
+        const echoMix = parseFloat($("echoMixSlider").value);
+        const now = state.audioCtx.currentTime;
+        state.masterGain.gain.setTargetAtTime(state.masterGainVal, now, 0.02);
+        state.hallWet.gain.setTargetAtTime(state.hallEnabled ? hallMix : 0, now, 0.02);
+        state.echoWet.gain.setTargetAtTime(state.echoEnabled ? echoMix : 0, now, 0.02);
+        state.echoNode.delayTime.setTargetAtTime(state.echoDelayMs / 1000, now, 0.02);
+        if (state.sourceNode) state.sourceNode.playbackRate.setTargetAtTime(state.playbackRate, now, 0.02);
+        for (const t of state.tracks) {
+          if (t.node) t.node.playbackRate.setTargetAtTime(state.playbackRate, now, 0.02);
+        }
+      }
+
+      $("btnHallToggle").textContent = state.hallEnabled ? "Hall: AN" : "Hall: AUS";
+      $("btnHallToggle").classList.toggle("on", state.hallEnabled);
+      $("btnEchoToggle").textContent = state.echoEnabled ? "Echo: AN" : "Echo: AUS";
+      $("btnEchoToggle").classList.toggle("on", state.echoEnabled);
+
+      const delaySec = state.echoDelayMs / 1000;
+      $("echoDelayVal").textContent = `${delaySec.toFixed(2)} s`;
+      $("masterVal").textContent = state.masterGainVal.toFixed(2);
+      $("rateVal").textContent = `${state.playbackRate.toFixed(2)}×`;
+      $("btnPlaySource").textContent = state.isLoopPlaying ? "⏹️" : "▶️";
+
+      document.querySelectorAll("#ratePresets .preset-btn").forEach((btn) => {
+        const r = parseFloat(btn.dataset.rate);
+        btn.classList.toggle("active", Math.abs(r - state.playbackRate) < 0.03);
+      });
+      updatePitchStatusLabel();
+      updateSliceRangeLabels();
+      updateOverlayGate(getCurrentLoopPosSec());
+    }
+
+    function audioBufferToWavBlob(buffer) {
+      const numChannels = 1;
+      const sampleRate = buffer.sampleRate;
+      const samples = buffer.getChannelData(0);
+      const bytesPerSample = 2;
+      const dataSize = samples.length * bytesPerSample;
+      const out = new ArrayBuffer(44 + dataSize);
+      const view = new DataView(out);
+      const writeStr = (off, str) => { for (let i = 0; i < str.length; i++) view.setUint8(off + i, str.charCodeAt(i)); };
+      writeStr(0, "RIFF"); view.setUint32(4, 36 + dataSize, true); writeStr(8, "WAVE");
+      writeStr(12, "fmt "); view.setUint32(16, 16, true); view.setUint16(20, 1, true);
+      view.setUint16(22, numChannels, true); view.setUint32(24, sampleRate, true);
+      view.setUint32(28, sampleRate * numChannels * bytesPerSample, true);
+      view.setUint16(32, numChannels * bytesPerSample, true); view.setUint16(34, 16, true);
+      writeStr(36, "data"); view.setUint32(40, dataSize, true);
+      let offset = 44;
+      for (let i = 0; i < samples.length; i++) {
+        const s = Math.max(-1, Math.min(1, samples[i]));
+        view.setInt16(offset, s < 0 ? s * 32768 : s * 32767, true);
+        offset += 2;
+      }
+      return new Blob([out], { type: "audio/wav" });
+    }
+
+    async function exportLoopWav() {
+      if (!state.sourceBuf) return;
+      const btn = $("btnExportWav");
+      btn.disabled = true;
+      $("exportStatus").textContent = "Rendere WAV…";
+      try {
+        const rate = state.playbackRate;
+        const delaySec = state.echoDelayMs / 1000;
+        const echoTailSec = state.echoEnabled ? Math.min(18.0, Math.max(1.2, delaySec * 2.2)) : 0;
+        const hallTailSec = state.hallEnabled ? 1.8 : 0;
+        const tailSec = Math.max(0.05, echoTailSec, hallTailSec);
+        const totalFrames = Math.ceil((state.sourceBuf.duration / rate + tailSec) * state.sourceBuf.sampleRate);
+        const offline = new OfflineAudioContext(1, totalFrames, state.sourceBuf.sampleRate);
+
+        const master = offline.createGain();
+        master.gain.value = state.masterGainVal;
+        master.connect(offline.destination);
+
+        const src = offline.createBufferSource();
+        src.buffer = state.sourceBuf;
+        src.playbackRate.value = rate;
+        src.connect(master);
+
+        for (const t of state.tracks) {
+          if (!t.enabled) continue;
+          const a = Math.min(t.rangeStartSec, t.rangeEndSec);
+          const b = Math.max(t.rangeStartSec, t.rangeEndSec);
+          if (b - a <= 0.02) continue;
+          const shifted = pitchShiftBufferOLA(state.sourceBuf, getTrackRatio(t));
+          const pBuf = offline.createBuffer(1, shifted.length, state.sourceBuf.sampleRate);
+          pBuf.getChannelData(0).set(shifted);
+          const pSrc = offline.createBufferSource();
+          pSrc.buffer = pBuf;
+          pSrc.playbackRate.value = rate;
+          const pGain = offline.createGain();
+          pGain.gain.value = 0;
+          const tStart = a / rate;
+          const tEnd = b / rate;
+          pGain.gain.setValueAtTime(0, 0);
+          pGain.gain.setValueAtTime(0, Math.max(0, tStart - 0.015));
+          pGain.gain.linearRampToValueAtTime(t.gainVal, tStart + 0.015);
+          pGain.gain.setValueAtTime(t.gainVal, Math.max(tStart + 0.02, tEnd - 0.015));
+          pGain.gain.linearRampToValueAtTime(0, tEnd + 0.015);
+          pSrc.connect(pGain);
+          pGain.connect(master);
+          pSrc.start(0);
+        }
+
+        if (state.hallEnabled) {
+          const conv = offline.createConvolver();
+          conv.buffer = createImpulseResponse(offline, 1.8);
+          const hallWet = offline.createGain();
+          hallWet.gain.value = parseFloat($("hallMixSlider").value);
+          conv.connect(hallWet); hallWet.connect(master); src.connect(conv);
+        }
+
+        if (state.echoEnabled) {
+          const delay = offline.createDelay(Math.max(ECHO_MAX_SEC, delaySec + 0.5));
+          delay.delayTime.value = delaySec;
+          const fb = offline.createGain(); fb.gain.value = 0.44;
+          const echoWet = offline.createGain(); echoWet.gain.value = parseFloat($("echoMixSlider").value);
+          delay.connect(fb); fb.connect(delay); delay.connect(echoWet); echoWet.connect(master); src.connect(delay);
+        }
+
+        src.start(0);
+        const rendered = await offline.startRendering();
+        const blob = audioBufferToWavBlob(rendered);
+        const url = URL.createObjectURL(blob);
+        const link = document.createElement("a");
+        link.href = url;
+        link.download = `neuroloop_${state.tracks.length}tracks_${rate.toFixed(2)}x.wav`;
+        document.body.appendChild(link); link.click(); link.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 4000);
+        $("exportStatus").textContent = `Exportiert: ${link.download}`;
+      } catch (err) {
+        $("exportStatus").textContent = "Export fehlgeschlagen";
+      } finally {
+        btn.disabled = false;
+      }
+    }
+
+    function computeWaveformPeaksForView(buf, startFrac, endFrac, buckets = 512) {
+      if (!buf) return { minArr: [], maxArr: [] };
+      const data = buf.getChannelData(0);
+      const n = data.length;
+      const startSample = Math.max(0, Math.min(n - 1, Math.floor(startFrac * n)));
+      const endSample = Math.max(startSample + 1, Math.min(n, Math.ceil(endFrac * n)));
+      const spanSamples = endSample - startSample;
+      const actualBuckets = Math.max(1, Math.min(buckets, spanSamples));
+      const minArr = new Array(actualBuckets);
+      const maxArr = new Array(actualBuckets);
+      for (let b = 0; b < actualBuckets; b++) {
+        const s0 = startSample + Math.floor((b * spanSamples) / actualBuckets);
+        const s1 = Math.max(s0 + 1, startSample + Math.floor(((b + 1) * spanSamples) / actualBuckets));
+        let mn = 1, mx = -1;
+        for (let i = s0; i < s1; i++) {
+          const v = data[i];
+          if (v < mn) mn = v;
+          if (v > mx) mx = v;
+        }
+        minArr[b] = mn; maxArr[b] = mx;
+      }
+      return { minArr, maxArr };
+    }
+
+    function getCurrentLoopPosSec() {
+      if (!state.sourceBuf) return 0;
+      const dur = state.sourceBuf.duration || 1;
+      if (!state.isLoopPlaying || !state.audioCtx) return state.loopOffsetSec % dur;
+      const elapsed = (state.audioCtx.currentTime - state.loopStartedAtCtx) * state.playbackRate;
+      return (state.loopOffsetSec + elapsed) % dur;
+    }
+
+    function startLoopAt(offsetSec = 0) {
+      if (!state.sourceBuf) return;
+      const ctx = ensureAudio();
+      if (ctx.state === "suspended") ctx.resume();
+      if (state.sourceNode) { try { state.sourceNode.stop(); } catch (_) {} state.sourceNode.disconnect(); state.sourceNode = null; }
+      for (const t of state.tracks) {
+        if (t.node) { try { t.node.stop(); } catch (_) {} t.node.disconnect(); t.node = null; }
+      }
+
+      const dur = state.sourceBuf.duration || 1;
+      const startPos = ((offsetSec % dur) + dur) % dur;
+
+      const src = ctx.createBufferSource();
+      src.buffer = state.sourceBuf;
+      src.loop = true;
+      src.playbackRate.value = state.playbackRate;
+      src.connect(state.masterGain);
+      src.connect(state._convolver);
+      src.connect(state.echoNode);
+      src.start(0, startPos);
+      state.sourceNode = src;
+
+      for (const t of state.tracks) {
+        attachTrackGainNode(t, ctx);
+        const pSrc = ctx.createBufferSource();
+        pSrc.buffer = t.buf || state.sourceBuf;
+        pSrc.loop = true;
+        pSrc.playbackRate.value = state.playbackRate;
+        pSrc.connect(t.gainNode);
+        const active = t.enabled && isPosInTrackRange(t, startPos);
+        t.gainNode.gain.setValueAtTime(active ? t.gainVal : 0, ctx.currentTime);
+        pSrc.start(0, startPos);
+        t.node = pSrc;
+      }
+
+      state.isLoopPlaying = true;
+      state.loopOffsetSec = startPos;
+      state.loopStartedAtCtx = ctx.currentTime;
+      syncFxParams();
+    }
+
+    function stopLoop() {
+      if (state.sourceNode) state.loopOffsetSec = getCurrentLoopPosSec();
+      if (state.sourceNode) { try { state.sourceNode.stop(); } catch (_) {} state.sourceNode.disconnect(); state.sourceNode = null; }
+      for (const t of state.tracks) {
+        if (t.node) { try { t.node.stop(); } catch (_) {} t.node.disconnect(); t.node = null; }
+        if (t.gainNode && state.audioCtx) t.gainNode.gain.setTargetAtTime(0, state.audioCtx.currentTime, 0.015);
+      }
+      state.isLoopPlaying = false;
+      state.overlayGateActive = false;
+      syncFxParams();
+    }
+
+    function playBufferSlice(buf, startSec = 0, durSec = null) {
+      if (!buf) return;
+      const ctx = ensureAudio();
+      if (ctx.state === "suspended") ctx.resume();
+      const src = ctx.createBufferSource();
+      src.buffer = buf;
+      src.playbackRate.value = state.playbackRate;
+      src.connect(state.masterGain); src.connect(state._convolver); src.connect(state.echoNode);
+      const safeStart = Math.max(0, Math.min(startSec, Math.max(0, buf.duration - 0.05)));
+      const safeDur = durSec == null ? undefined : Math.max(0.05, Math.min(durSec, buf.duration - safeStart));
+      src.start(0, safeStart, safeDur);
+    }
+
+    async function loadAudioFile(name = CUSTOM_AUDIO_FILE) {
+      const wasPlaying = state.isLoopPlaying;
+      stopLoop();
+      const ctx = ensureAudio();
+      const res = await fetch(`/audio/${encodeURIComponent(name)}?t=${Date.now()}`);
+      if (!res.ok) return;
+      const arr = await res.arrayBuffer();
+      state.sourceBuf = await ctx.decodeAudioData(arr);
+      for (const t of state.tracks) { t.buf = null; t.bufKey = ""; }
+      state.loopOffsetSec = 0;
+      state.waveZoom = 1.0;
+      state.waveCenterFrac = 0.5;
+      $("waveZoomLabel").textContent = "1.00×";
+      syncWavePanSlider();
+      const dur = state.sourceBuf.duration || 1;
+      state.tracks.forEach((t, idx) => {
+        const start = Math.min(dur * 0.9, (idx * 0.22) * dur);
+        t.rangeStartSec = start;
+        t.rangeEndSec = Math.min(dur, start + Math.max(0.7, dur * 0.18));
+      });
+      renderTracksUI();
+      for (const t of state.tracks) scheduleTrackPitchBuild(t.id, true);
+      if (wasPlaying) startLoopAt(0);
+    }
+
+    async function fetchState() {
+      const res = await fetch("/api/state");
+      state.data = await res.json();
+      const d = state.data;
+      if (Array.isArray(d.wave_grid) && d.wave_grid.length === 2) {
+        waveW = Math.max(1, d.wave_grid[0]); waveH = Math.max(1, d.wave_grid[1]);
+      }
+      $("metrics").innerHTML = `<span>MSE <b>${d.mse.toExponential(2)}</b></span><span>cos² <b>${d.cos2.toFixed(3)}</b></span><span>f <b>${d.f_gate.toFixed(3)}</b></span><span>Slices <b>${d.slices}</b></span>`;
+      updateModelDimSummary();
+      updateRouteLabel();
+    }
+
+    function updateRouteLabel() {
+      if (!state.data) return;
+      const r = state.data.routes;
+      const route = r.custom || r.fb70 || r.fb25 || [];
+      $("routeInfo").textContent = `Route (${Math.max(0, route.length - 1)} steps): [${route.join(" → ")}]`;
+    }
+
+    function drawWave2D() {
+      const canvas = $("wave2d");
+      const dpr = window.devicePixelRatio || 1;
+      const w = canvas.clientWidth, h = canvas.clientHeight;
+      if (canvas.width !== w * dpr || canvas.height !== h * dpr) { canvas.width = w * dpr; canvas.height = h * dpr; }
+      const ctx = canvas.getContext("2d");
+      ctx.save(); ctx.scale(dpr, dpr); ctx.clearRect(0, 0, w, h);
+
+      const midY = h * 0.5;
+      ctx.strokeStyle = "rgba(34, 243, 255, 0.18)"; ctx.lineWidth = 1;
+      ctx.beginPath(); ctx.moveTo(0, midY); ctx.lineTo(w, midY); ctx.stroke();
+
+      const dur = state.sourceBuf?.duration || 0;
+      const posSec = getCurrentLoopPosSec();
+      const view = getWaveViewRange();
+      const viewStartSec = view.startFrac * dur;
+      const viewEndSec = view.endFrac * dur;
+      const viewSpanSec = Math.max(1e-5, viewEndSec - viewStartSec);
+      const secToX = (sec) => ((sec - viewStartSec) / viewSpanSec) * w;
+      const playX = dur > 0 ? secToX(posSec) : 0;
+
+      if (!state.sourceBuf) {
+        ctx.fillStyle = "#8a97bd"; ctx.font = "12px ui-monospace, monospace";
+        ctx.fillText("Keine Wellenform geladen", 14, midY + 4);
+        $("waveMeta").textContent = "0.00s / 0.00s"; ctx.restore(); return;
+      }
+
+      if (dur > 0) {
+        for (const t of state.tracks) {
+          const pal = getTrackPalette(t);
+          const a = Math.min(t.rangeStartSec, t.rangeEndSec);
+          const b = Math.max(t.rangeStartSec, t.rangeEndSec);
+          if (b - a <= 0.01) continue;
+          const sx = secToX(a), ex = secToX(b);
+          ctx.fillStyle = t.enabled ? pal.rgba : "rgba(138, 151, 189, 0.08)";
+          ctx.fillRect(sx, 0, Math.max(4, ex - sx), h);
+          ctx.strokeStyle = t.enabled ? pal.hex : "#8a97bd";
+          ctx.lineWidth = 1.5; ctx.strokeRect(sx, 1, Math.max(4, ex - sx), h - 2);
+          ctx.fillStyle = pal.hex;
+          ctx.fillRect(sx - 3, 0, 6, h); ctx.fillRect(ex - 3, 0, 6, h);
+        }
+      }
+
+      const buckets = Math.max(128, Math.min(2048, Math.round(w * dpr * 1.5)));
+      const { minArr, maxArr } = computeWaveformPeaksForView(state.sourceBuf, view.startFrac, view.endFrac, buckets);
+      const n = minArr.length;
+      const grad = ctx.createLinearGradient(0, 0, w, 0);
+      grad.addColorStop(0, "#22f3ff"); grad.addColorStop(0.55, "#ff3ea5"); grad.addColorStop(1, "#ffb84d");
+      for (let i = 0; i < n; i++) {
+        const x = (i / n) * w, bw = Math.max(1, w / n);
+        const yTop = midY - Math.max(-1, Math.min(1, maxArr[i])) * (h * 0.44);
+        const yBot = midY - Math.max(-1, Math.min(1, minArr[i])) * (h * 0.44);
+        ctx.fillStyle = grad; ctx.globalAlpha = x <= playX ? 0.95 : 0.42;
+        ctx.fillRect(x, yTop, bw, Math.max(1.5, yBot - yTop));
+      }
+
+      ctx.globalAlpha = 1; ctx.strokeStyle = "#ffffff"; ctx.lineWidth = 2;
+      ctx.beginPath(); ctx.moveTo(playX, 0); ctx.lineTo(playX, h); ctx.stroke();
+      ctx.fillStyle = state.overlayGateActive ? "#ffb84d" : "#22f3ff";
+      ctx.beginPath(); ctx.arc(playX, 10, 6, 0, Math.PI * 2); ctx.fill();
+
+      $("waveMeta").textContent = `${viewStartSec.toFixed(2)}s–${viewEndSec.toFixed(2)}s / ${dur.toFixed(2)}s`;
+      ctx.restore();
+    }
+
+    function project3D(x, y, z, cx, cy, scale, cosY, sinY, cosX, sinX) {
+      const x1 = x * cosY - z * sinY, z1 = x * sinY + z * cosY;
+      const y2 = y * cosX - z1 * sinX, z2 = y * sinX + z1 * cosX;
+      const persp = 3.4 / (3.4 - z2 * 0.35);
+      return { sx: cx + x1 * scale * persp, sy: cy - y2 * scale * persp, z: z2 };
+    }
+
+    function getFallbackWave(idx) {
+      const h = state.data?.h_vecs?.[idx] || [];
+      const total = waveW * waveH, out = new Array(total);
+      for (let gy = 0; gy < waveH; gy++) for (let gx = 0; gx < waveW; gx++) {
+        const k = gy * waveW + gx, a = h[k % Math.max(1, h.length)] || 0;
+        out[k] = Math.tanh(a * 1.4) * Math.sin((gx / Math.max(1, waveW - 1)) * Math.PI * (2 + (gy % 3)));
+      }
+      return out;
+    }
+
+    function draw3DLatent() {
+      const canvas = $("latent3d");
+      const dpr = window.devicePixelRatio || 1;
+      const w = canvas.clientWidth, h = canvas.clientHeight;
+      if (canvas.width !== w * dpr || canvas.height !== h * dpr) { canvas.width = w * dpr; canvas.height = h * dpr; }
+      const ctx = canvas.getContext("2d");
+      ctx.save(); ctx.scale(dpr, dpr); ctx.clearRect(0, 0, w, h);
+      const hVecs = state.data?.h_vecs || [];
+      if (!hVecs.length) { ctx.restore(); return; }
+      const cx = w * 0.5, cy = h * 0.52, scale = Math.min(w, h) * 0.34 * state.zoom;
+      const cosY = Math.cos(state.rotY), sinY = Math.sin(state.rotY), cosX = Math.cos(state.rotX), sinX = Math.sin(state.rotX);
+      const anchors = hVecs.map((vec, idx) => {
+        const ax = Math.tanh(((vec[0] || 0) + (vec[4] || 0) * 0.4) * 0.65) * 0.95;
+        const ay = Math.tanh(((vec[1] || 0) + (vec[5] || 0) * 0.4) * 0.65) * 0.72;
+        const az = Math.tanh(((vec[2] || 0) + (vec[11] || 0) * 0.25) * 0.65) * 0.95;
+        const proj = project3D(ax, ay, az, cx, cy, scale, cosY, sinY, cosX, sinX);
+        return { idx, ax, ay, az, sx: proj.sx, sy: proj.sy, z: proj.z };
+      });
+      state.projectedNodes = anchors;
+      const r = state.data.routes, route = r.custom || r.fb70 || r.fb25 || [];
+      ctx.beginPath();
+      route.forEach((idx, i) => { const p = anchors[idx % anchors.length]; if (!p) return; if (i === 0) ctx.moveTo(p.sx, p.sy); else ctx.lineTo(p.sx, p.sy); });
+      ctx.strokeStyle = "rgba(34, 243, 255, 0.35)"; ctx.lineWidth = 1.5; ctx.stroke();
+      const waves = state.data?.wave_previews;
+      [...anchors].sort((a, b) => a.z - b.z).forEach((a) => {
+        const isActive = a.idx === state.activeSlice;
+        const raw = (waves && waves[a.idx] && waves[a.idx].length) ? waves[a.idx] : getFallbackWave(a.idx);
+        const spanX = isActive ? 0.52 : 0.34, spanZ = isActive ? 0.32 : 0.20, ampY = isActive ? 0.24 : 0.14;
+        for (let gy = 0; gy < waveH; gy++) {
+          const vRow = waveH > 1 ? (gy / (waveH - 1)) - 0.5 : 0, pts = [];
+          for (let gx = 0; gx < waveW; gx++) {
+            const uCol = waveW > 1 ? (gx / (waveW - 1)) - 0.5 : 0;
+            const val = Math.max(-1, Math.min(1, raw[Math.min(raw.length - 1, gy * waveW + gx)] ?? 0));
+            pts.push(project3D(a.ax + uCol * spanX, a.ay + val * ampY, a.az + vRow * spanZ, cx, cy, scale, cosY, sinY, cosX, sinX));
+          }
+          ctx.beginPath();
+          pts.forEach((p, i) => { if (i === 0) ctx.moveTo(p.sx, p.sy); else ctx.lineTo(p.sx, p.sy); });
+          const alpha = isActive ? 0.88 : (gy % 4 === 0 ? 0.58 : 0.24);
+          ctx.strokeStyle = isActive ? `rgba(255, 184, 77, ${alpha})` : (a.idx % 2 === 0 ? `rgba(34, 243, 255, ${alpha})` : `rgba(255, 62, 165, ${alpha})`);
+          ctx.lineWidth = isActive ? (gy % 4 === 0 ? 2.0 : 1.0) : (gy % 4 === 0 ? 1.3 : 0.7);
+          ctx.stroke();
+        }
+        ctx.fillStyle = isActive ? "#ffb84d" : "#eef4ff"; ctx.font = "11px ui-monospace, monospace";
+        ctx.fillText(String(a.idx), a.sx + 6, a.sy - 6);
+      });
+      ctx.restore();
+    }
+
+    function tickUI() {
+      if (!state.dragging) {
+        state.rotY += state.velY; state.rotX = Math.max(-1.4, Math.min(1.4, state.rotX + state.velX));
+        state.velX *= 0.92; state.velY *= 0.92;
+      }
+      updateOverlayGate(getCurrentLoopPosSec());
+      draw3DLatent(); drawWave2D();
+      requestAnimationFrame(tickUI);
+    }
+
+    const canvas = $("latent3d");
+    canvas.addEventListener("wheel", (e) => { e.preventDefault(); setZoom(state.zoom * (e.deltaY < 0 ? 1.12 : 0.89)); }, { passive: false });
+    canvas.addEventListener("pointerdown", (e) => {
+      state.pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      canvas.setPointerCapture(e.pointerId);
+      if (state.pointers.size === 2) {
+        const pts = [...state.pointers.values()];
+        state.pinchStartDist = Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y) || 1;
+        state.pinchStartZoom = state.zoom; state.dragging = false;
+      } else if (state.pointers.size === 1) {
+        state.dragging = true; state.lastX = e.clientX; state.lastY = e.clientY; state.moved = false;
+      }
+    });
+    canvas.addEventListener("pointermove", (e) => {
+      if (!state.pointers.has(e.pointerId)) return;
+      state.pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      if (state.pointers.size === 2) {
+        const pts = [...state.pointers.values()];
+        setZoom(state.pinchStartZoom * ((Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y) || 1) / state.pinchStartDist));
+        return;
+      }
+      if (!state.dragging) return;
+      const dx = e.clientX - state.lastX, dy = e.clientY - state.lastY;
+      if (Math.hypot(dx, dy) > 4) state.moved = true;
+      state.velY = dx * 0.012; state.velX = dy * 0.012;
+      state.rotY += state.velY; state.rotX = Math.max(-1.4, Math.min(1.4, state.rotX + state.velX));
+      state.lastX = e.clientX; state.lastY = e.clientY;
+    });
+    canvas.addEventListener("pointerup", (e) => {
+      const hadSingle = state.pointers.size === 1 && state.dragging && !state.moved;
+      state.pointers.delete(e.pointerId);
+      if (state.pointers.size < 2) state.dragging = state.pointers.size === 1;
+      if (hadSingle) {
+        const rect = canvas.getBoundingClientRect();
+        const hit = state.projectedNodes.find((p) => Math.hypot(p.sx - (e.clientX - rect.left), p.sy - (e.clientY - rect.top)) < 28);
+        if (hit && state.sourceBuf) {
+          state.activeSlice = hit.idx; $("activeSliceLabel").textContent = `Slice ${hit.idx}`;
+          const sliceDur = state.sourceBuf.duration / Math.max(1, state.data?.slices || 60);
+          playBufferSlice(state.sourceBuf, hit.idx * sliceDur, sliceDur);
+        }
+      }
+    });
+
+    const waveCanvas = $("wave2d");
+    function clientXToViewFrac(clientX) {
+      const rect = waveCanvas.getBoundingClientRect();
+      return Math.max(0, Math.min(1, (clientX - rect.left) / Math.max(1, rect.width)));
+    }
+    function clientXToSec(clientX, dur) {
+      const view = getWaveViewRange();
+      const frac = view.startFrac + clientXToViewFrac(clientX) * view.span;
+      return frac * dur;
+    }
+
+    function findClosestHandle(px, dur, width) {
+      if (!state.waveMode.startsWith("range-")) return null;
+      const targetId = Number(state.waveMode.split("-")[1]);
+      const t = getTrack(targetId);
+      if (!t) return null;
+      const view = getWaveViewRange();
+      const viewStartSec = view.startFrac * dur;
+      const viewSpanSec = Math.max(1e-5, (view.endFrac - view.startFrac) * dur);
+      const secToX = (sec) => ((sec - viewStartSec) / viewSpanSec) * width;
+      const sx = secToX(Math.min(t.rangeStartSec, t.rangeEndSec));
+      const ex = secToX(Math.max(t.rangeStartSec, t.rangeEndSec));
+      const dStart = Math.abs(px - sx);
+      const dEnd = Math.abs(px - ex);
+      if (Math.min(dStart, dEnd) <= 14) {
+        return { trackId: t.id, action: dStart <= dEnd ? "handle-start" : "handle-end" };
+      }
+      return null;
+    }
+
+    waveCanvas.addEventListener("contextmenu", (e) => e.preventDefault());
+    waveCanvas.addEventListener("wheel", (e) => {
+      if (!state.sourceBuf) return;
+      e.preventDefault();
+      const view = getWaveViewRange();
+      const anchorFrac = view.startFrac + clientXToViewFrac(e.clientX) * view.span;
+      if (e.shiftKey || Math.abs(e.deltaX) > Math.abs(e.deltaY)) {
+        const deltaFrac = ((e.deltaX || e.deltaY) / 360) * view.span;
+        setWavePanByStartFrac(view.startFrac + deltaFrac);
+      } else {
+        setWaveZoom(state.waveZoom * (e.deltaY < 0 ? 1.25 : 0.8), anchorFrac);
+      }
+    }, { passive: false });
+
+    waveCanvas.addEventListener("pointerdown", (e) => {
+      if (!state.sourceBuf) return;
+      state.wavePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      waveCanvas.setPointerCapture(e.pointerId);
+      if (state.wavePointers.size === 2) {
+        const pts = [...state.wavePointers.values()];
+        state.wavePinchStartDist = Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y) || 1;
+        state.wavePinchStartZoom = state.waveZoom;
+        state.dragAction = "pinch";
+        return;
+      }
+
+      const rect = waveCanvas.getBoundingClientRect();
+      const px = e.clientX - rect.left;
+      const dur = state.sourceBuf.duration || 0;
+      const sec = clientXToSec(e.clientX, dur);
+
+      if (state.waveMode.startsWith("range-")) {
+        const handleHit = findClosestHandle(px, dur, rect.width);
+        if (handleHit) {
+          state.dragAction = handleHit.action;
+          state.dragTrackId = handleHit.trackId;
+          return;
+        }
+        const tid = Number(state.waveMode.split("-")[1]);
+        const t = getTrack(tid);
+        if (t) {
+          state.dragAction = "range-create"; state.dragTrackId = tid;
+          state.rangeAnchorSec = sec;
+          t.rangeStartSec = sec; t.rangeEndSec = sec;
+          updateSliceRangeLabels();
+          return;
+        }
+      }
+
+      state.dragAction = "scrub"; state.dragTrackId = null;
+      state.loopOffsetSec = sec;
+      if (state.isLoopPlaying) startLoopAt(state.loopOffsetSec);
+      else playBufferSlice(state.sourceBuf, state.loopOffsetSec, 0.25);
+    });
+
+    waveCanvas.addEventListener("pointermove", (e) => {
+      if (!state.sourceBuf || !state.wavePointers.has(e.pointerId)) return;
+      state.wavePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      if (state.wavePointers.size === 2) {
+        const pts = [...state.wavePointers.values()];
+        const dist = Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y) || 1;
+        const midX = (pts[0].x + pts[1].x) * 0.5;
+        const view = getWaveViewRange();
+        const anchorFrac = view.startFrac + clientXToViewFrac(midX) * view.span;
+        setWaveZoom(state.wavePinchStartZoom * (dist / state.wavePinchStartDist), anchorFrac);
+        return;
+      }
+      if (!state.dragAction) return;
+      const dur = state.sourceBuf.duration || 0;
+      const sec = clientXToSec(e.clientX, dur);
+      if (state.dragAction === "scrub") {
+        state.loopOffsetSec = sec;
+        if (state.audioCtx && state.isLoopPlaying) state.loopStartedAtCtx = state.audioCtx.currentTime;
+        return;
+      }
+      const t = getTrack(state.dragTrackId);
+      if (!t) return;
+      if (state.dragAction === "range-create") {
+        t.rangeStartSec = Math.min(state.rangeAnchorSec, sec);
+        t.rangeEndSec = Math.max(state.rangeAnchorSec, sec);
+      } else if (state.dragAction === "handle-start") {
+        const other = Math.max(t.rangeStartSec, t.rangeEndSec);
+        t.rangeStartSec = Math.min(sec, other - 0.05); t.rangeEndSec = other;
+      } else if (state.dragAction === "handle-end") {
+        const other = Math.min(t.rangeStartSec, t.rangeEndSec);
+        t.rangeStartSec = other; t.rangeEndSec = Math.max(sec, other + 0.05);
+      }
+      updateSliceRangeLabels();
+    });
+
+    waveCanvas.addEventListener("pointerup", (e) => {
+      state.wavePointers.delete(e.pointerId);
+      const wasScrub = state.dragAction === "scrub";
+      if (state.wavePointers.size < 2) state.dragAction = null;
+      state.dragTrackId = null;
+      if (wasScrub && state.isLoopPlaying) startLoopAt(state.loopOffsetSec);
+      updateOverlayGate(getCurrentLoopPosSec());
+    });
+
+    $("wavePanSlider").oninput = (e) => {
+      const ratio = parseFloat(e.target.value) / 1000;
+      const span = getWaveViewSpanFrac();
+      setWavePanByStartFrac(ratio * Math.max(0, 1 - span));
+    };
+    $("btnPanLeft").onclick = () => {
+      const view = getWaveViewRange();
+      setWavePanByStartFrac(view.startFrac - view.span * 0.35);
+    };
+    $("btnPanRight").onclick = () => {
+      const view = getWaveViewRange();
+      setWavePanByStartFrac(view.startFrac + view.span * 0.35);
+    };
+
+    $("btnWaveZoomIn").onclick = () => setWaveZoom(state.waveZoom * 1.6, getCurrentLoopPosSec() / Math.max(1, state.sourceBuf?.duration || 1));
+    $("btnWaveZoomOut").onclick = () => setWaveZoom(state.waveZoom / 1.6, getCurrentLoopPosSec() / Math.max(1, state.sourceBuf?.duration || 1));
+    $("btnWaveZoomReset").onclick = () => setWaveZoom(1.0, 0.5);
+
+    $("btnZoomIn").onclick = () => setZoom(state.zoom * 1.2);
+    $("btnZoomOut").onclick = () => setZoom(state.zoom / 1.2);
+    $("btnZoomReset").onclick = () => { setZoom(INITIAL_ZOOM); state.rotX = 0.45; state.rotY = 0.65; state.velX = 0; state.velY = 0; };
+
+    $("btnAddTrack").onclick = addTrack;
+    $("btnRemoveTrack").onclick = () => {
+      if (!state.tracks.length) return;
+      removeTrackById(state.tracks[state.tracks.length - 1].id);
+    };
+
+    $("btnHallToggle").onclick = () => { state.hallEnabled = !state.hallEnabled; syncFxParams(); };
+    $("btnEchoToggle").onclick = () => { state.echoEnabled = !state.echoEnabled; syncFxParams(); };
+    $("hallMixSlider").oninput = (e) => { $("hallMixVal").textContent = Number(e.target.value).toFixed(2); syncFxParams(); };
+    $("echoMixSlider").oninput = (e) => { $("echoMixVal").textContent = Number(e.target.value).toFixed(2); syncFxParams(); };
+    $("echoDelaySlider").oninput = (e) => { state.echoDelayMs = parseFloat(e.target.value); syncFxParams(); };
+    $("masterSlider").oninput = (e) => { state.masterGainVal = parseFloat(e.target.value); syncFxParams(); };
+    document.querySelectorAll("#ratePresets .preset-btn").forEach((btn) => {
+      btn.onclick = () => { state.playbackRate = parseFloat(btn.dataset.rate); $("rateSlider").value = state.playbackRate.toFixed(2); syncFxParams(); };
+    });
+    $("rateSlider").oninput = (e) => { state.playbackRate = parseFloat(e.target.value); syncFxParams(); };
+    $("btnExportWav").onclick = exportLoopWav;
+    const helpModal = $("helpModal");
+    $("btnHelp").onclick = () => {
+      updateModelDimSummary();
+      helpModal.classList.add("open");
+      if (window.MathJax?.typesetPromise) window.MathJax.typesetPromise([helpModal]).catch(() => {});
+    };
+    $("btnCloseHelp").onclick = () => helpModal.classList.remove("open");
+    helpModal.addEventListener("click", (e) => { if (e.target === helpModal) helpModal.classList.remove("open"); });
+    $("mixSlider").oninput = (e) => { $("mixVal").textContent = Number(e.target.value).toFixed(2); };
+    $("rankSlider").oninput = (e) => { $("rankVal").textContent = e.target.value; };
+    $("cdSlider").oninput = (e) => { $("cdVal").textContent = Number(e.target.value).toFixed(2); };
+    $("btnLoadAudio").onclick = () => loadAudioFile(CUSTOM_AUDIO_FILE);
+    $("btnPlaySource").onclick = () => { if (state.isLoopPlaying) stopLoop(); else startLoopAt(state.loopOffsetSec); };
+    $("btnGenWalk").onclick = async () => {
+      const btn = $("btnGenWalk");
+      const steps = getWalkSteps();
+      btn.disabled = true;
+      btn.textContent = `Rechne (${steps} steps)…`;
+      try {
+        const res = await fetch("/api/walk", {
+          method: "POST", headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            feedback_mix: parseFloat($("mixSlider").value),
+            rank: parseInt($("rankSlider").value, 10),
+            cooldown_penalty: parseFloat($("cdSlider").value),
+            cooldown_decay: 0.7,
+            steps,
+          }),
+        });
+        if (!res.ok) return;
+        state.data = await res.json();
+        updateModelDimSummary();
+        updateRouteLabel();
+        await loadAudioFile(CUSTOM_AUDIO_FILE);
+      } finally {
+        btn.disabled = false;
+        btn.textContent = "Walk berechnen";
+      }
+    };
+
+    (async () => {
+      setZoom(INITIAL_ZOOM);
+      renderTracksUI();
+      syncWavePanSlider();
+      await fetchState();
+      await loadAudioFile(CUSTOM_AUDIO_FILE);
+      syncFxParams();
+      tickUI();
+    })();
+  </script>
+</body>
+</html>
