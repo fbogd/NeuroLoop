@@ -9,7 +9,7 @@ use std::thread;
 
 const TARGET_SAMPLE_RATE: usize = 16_384;
 const EXPORT_SAMPLE_RATE: u32 = 16_384;
-const CLIP_SECONDS: usize = 60;
+const CLIP_SECONDS: usize = 20;
 const CLIP_SAMPLES: usize = TARGET_SAMPLE_RATE * CLIP_SECONDS;
 const DEFAULT_START_SECOND: f32 = 29.0;
 
@@ -17,21 +17,21 @@ const GRID_H: usize = 128;
 const GRID_W: usize = 128;
 const TILE_DIM: usize = GRID_H * GRID_W;
 
-const BOTTLENECK_H: usize = 4;
-const BOTTLENECK_W: usize = 4;
+const BOTTLENECK_H: usize = 8;
+const BOTTLENECK_W: usize = 8;
 const BOTTLENECK_DIM: usize = BOTTLENECK_H * BOTTLENECK_W;
 
 const WAVE_GRID_W: usize = 16;
 const WAVE_GRID_H: usize = 16;
 const WAVE_PREVIEW_SAMPLES: usize = WAVE_GRID_W * WAVE_GRID_H;
 
-const LEAKY_ALPHA: f32 = 0.01;
+const LEAKY_ALPHA: f32 = 0.1;
 const FORGET_MIN: f32 = 0.25;
 const FORGET_SPAN: f32 = 1.0 - FORGET_MIN;
 
-const DECORR_WEIGHT: f32 = 3.0e-4;
-const ENERGY_BALANCE_WEIGHT: f32 = 1.0e-4;
-const LATENT_NORM_WEIGHT: f32 = 1.0e-6;
+const DECORR_WEIGHT: f32 = 3.0e-8;
+const ENERGY_BALANCE_WEIGHT: f32 = 1.0e-8;
+const LATENT_NORM_WEIGHT: f32 = 1.0e-8;
 
 const MORPH_SUBSTEPS: usize = 8;
 const MORPH_ORDER: [usize; 12] = [0, 5, 9, 2, 11, 4, 8, 1, 10, 6, 3, 7];
@@ -44,9 +44,13 @@ const NEIGHBOR_COOLDOWN_PENALTY: f32 = 0.35;
 const NEIGHBOR_COOLDOWN_DECAY: f32 = 0.70;
 
 const DEFAULT_HORIZON: usize = 1;
-const DEFAULT_EPOCHS: usize = 3000;
-const DEFAULT_LR_START: f32 = 0.01;
-const DEFAULT_LR_END: f32 = 0.001;
+const DEFAULT_EPOCHS: usize = 50000;
+const DEFAULT_LR_START: f32 = 0.001;
+const DEFAULT_LR_END: f32 = 0.0001;
+
+const WEIGHTS_PATH: &str = "weights.bin";
+const SAVE_WEIGHTS_EVERY_N_STEPS: usize = 250;
+const WEIGHTS_MAGIC: &[u8; 8] = b"NLOOPW01";
 
 const ROLLOUT_PATH: &str = "rollout.wav";
 const MULTI_ROLLOUT_PATH: &str = "rollout_all12.wav";
@@ -73,12 +77,86 @@ fn neighbor_walk_steps_for_clip_seconds(clip_seconds: usize) -> usize {
     total_samples.div_ceil(TILE_DIM).max(1)
 }
 
+fn write_f32_slice<W: Write>(w: &mut W, s: &[f32]) -> io::Result<()> {
+    w.write_all(&(s.len() as u64).to_le_bytes())?;
+    for &v in s {
+        w.write_all(&v.to_le_bytes())?;
+    }
+    Ok(())
+}
+
+fn read_f32_vec<R: Read>(r: &mut R, expected_len: usize) -> io::Result<Vec<f32>> {
+    let mut len_buf = [0u8; 8];
+    r.read_exact(&mut len_buf)?;
+    let len = u64::from_le_bytes(len_buf) as usize;
+    if len != expected_len {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!("Gewichtslaenge passt nicht: erwartet {expected_len}, erhalten {len}"),
+        ));
+    }
+    let mut out = vec![0.0_f32; len];
+    let mut buf = [0u8; 4];
+    for v in &mut out {
+        r.read_exact(&mut buf)?;
+        *v = f32::from_le_bytes(buf);
+    }
+    Ok(out)
+}
+
+fn save_weights_bin(path: &Path, net: &Net) -> io::Result<()> {
+    if let Some(parent) = path.parent() {
+        if !parent.as_os_str().is_empty() {
+            fs::create_dir_all(parent)?;
+        }
+    }
+    let tmp_path = path.with_extension("bin.tmp");
+    {
+        let mut w = BufWriter::new(File::create(&tmp_path)?);
+        w.write_all(WEIGHTS_MAGIC)?;
+        w.write_all(&(TILE_DIM as u32).to_le_bytes())?;
+        w.write_all(&(BOTTLENECK_DIM as u32).to_le_bytes())?;
+        for l in [&net.enc, &net.fg_z, &net.fg_h, &net.dec] {
+            write_f32_slice(&mut w, &l.w)?;
+            write_f32_slice(&mut w, &l.b)?;
+        }
+        w.flush()?;
+    }
+    fs::rename(tmp_path, path)
+}
+
+fn load_weights_bin(path: &Path, net: &mut Net) -> io::Result<()> {
+    let mut r = BufReader::new(File::open(path)?);
+    let mut magic = [0u8; 8];
+    r.read_exact(&mut magic)?;
+    if &magic != WEIGHTS_MAGIC {
+        return Err(io::Error::new(io::ErrorKind::InvalidData, "Ungueltiger weights.bin-Header"));
+    }
+    let mut dim_buf = [0u8; 4];
+    r.read_exact(&mut dim_buf)?;
+    let tile_dim = u32::from_le_bytes(dim_buf) as usize;
+    r.read_exact(&mut dim_buf)?;
+    let bn_dim = u32::from_le_bytes(dim_buf) as usize;
+    if tile_dim != TILE_DIM || bn_dim != BOTTLENECK_DIM {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!("Dimensionen passen nicht: {tile_dim}x{bn_dim}"),
+        ));
+    }
+    for l in [&mut net.enc, &mut net.fg_z, &mut net.fg_h, &mut net.dec] {
+        l.w = read_f32_vec(&mut r, l.w.len())?;
+        l.b = read_f32_vec(&mut r, l.b.len())?;
+    }
+    Ok(())
+}
+
 #[derive(Clone)]
 struct ServerState {
     mse: f32,
     cos2: f32,
     f_gate: f32,
     seq: Vec<Vec<f32>>,
+    net_slices: Vec<Vec<f32>>,
     wave_previews_json: String,
     h_vecs: Vec<Vec<f32>>,
     h_vecs_json: String,
@@ -196,7 +274,7 @@ fn resample_linear(samples: &[f32], src_sr: u32, target_sr: usize) -> Vec<f32> {
         .collect()
 }
 
-fn save_wav_mono_pcm16(path: &Path, src_sr: usize, samples: &[f32]) -> io::Result<()> {
+fn encode_wav_mono_pcm16_bytes(src_sr: usize, samples: &[f32]) -> io::Result<Vec<u8>> {
     let out_sr = EXPORT_SAMPLE_RATE.max(1);
     let resampled = resample_linear(samples, src_sr as u32, out_sr as usize);
     let channels: u16 = 1;
@@ -211,20 +289,20 @@ fn save_wav_mono_pcm16(path: &Path, src_sr: usize, samples: &[f32]) -> io::Resul
         .checked_add(data_bytes)
         .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "RIFF-Groesse Ueberlauf"))?;
 
-    let mut out = BufWriter::new(File::create(path)?);
-    out.write_all(b"RIFF")?;
-    out.write_all(&riff_size.to_le_bytes())?;
-    out.write_all(b"WAVE")?;
-    out.write_all(b"fmt ")?;
-    out.write_all(&16u32.to_le_bytes())?;
-    out.write_all(&1u16.to_le_bytes())?;
-    out.write_all(&channels.to_le_bytes())?;
-    out.write_all(&out_sr.to_le_bytes())?;
-    out.write_all(&byte_rate.to_le_bytes())?;
-    out.write_all(&block_align.to_le_bytes())?;
-    out.write_all(&bits_per_sample.to_le_bytes())?;
-    out.write_all(b"data")?;
-    out.write_all(&data_bytes.to_le_bytes())?;
+    let mut out = Vec::with_capacity(44 + data_bytes_usize);
+    out.extend_from_slice(b"RIFF");
+    out.extend_from_slice(&riff_size.to_le_bytes());
+    out.extend_from_slice(b"WAVE");
+    out.extend_from_slice(b"fmt ");
+    out.extend_from_slice(&16u32.to_le_bytes());
+    out.extend_from_slice(&1u16.to_le_bytes());
+    out.extend_from_slice(&channels.to_le_bytes());
+    out.extend_from_slice(&out_sr.to_le_bytes());
+    out.extend_from_slice(&byte_rate.to_le_bytes());
+    out.extend_from_slice(&block_align.to_le_bytes());
+    out.extend_from_slice(&bits_per_sample.to_le_bytes());
+    out.extend_from_slice(b"data");
+    out.extend_from_slice(&data_bytes.to_le_bytes());
 
     for &s in &resampled {
         let c = if s.is_finite() { s.clamp(-1.0, 1.0) } else { 0.0 };
@@ -233,8 +311,15 @@ fn save_wav_mono_pcm16(path: &Path, src_sr: usize, samples: &[f32]) -> io::Resul
         } else {
             (c * 32767.0).round().min(32767.0) as i16
         };
-        out.write_all(&v.to_le_bytes())?;
+        out.extend_from_slice(&v.to_le_bytes());
     }
+    Ok(out)
+}
+
+fn save_wav_mono_pcm16(path: &Path, src_sr: usize, samples: &[f32]) -> io::Result<()> {
+    let bytes = encode_wav_mono_pcm16_bytes(src_sr, samples)?;
+    let mut out = BufWriter::new(File::create(path)?);
+    out.write_all(&bytes)?;
     out.flush()
 }
 
@@ -387,19 +472,19 @@ fn make_tensor_sequence(x_m11: &[f32]) -> Vec<Vec<f32>> {
         .collect()
 }
 
-fn build_wave_previews(seq: &[Vec<f32>], out_len: usize) -> Vec<Vec<f32>> {
+fn build_single_wave_preview(slice: &[f32], out_len: usize) -> Vec<f32> {
     let n_out = out_len.max(2);
-    seq.iter()
-        .map(|slice| {
-            if slice.is_empty() {
-                return vec![0.0; n_out];
-            }
-            let max_abs = slice.iter().map(|v| v.abs()).fold(0.0_f32, f32::max).max(1e-6);
-            (0..n_out)
-                .map(|k| (slice[(k * (slice.len() - 1)) / (n_out - 1)] / max_abs).clamp(-1.0, 1.0))
-                .collect()
-        })
+    if slice.is_empty() {
+        return vec![0.0; n_out];
+    }
+    let max_abs = slice.iter().map(|v| v.abs()).fold(0.0_f32, f32::max).max(1e-6);
+    (0..n_out)
+        .map(|k| (slice[(k * (slice.len() - 1)) / (n_out - 1)] / max_abs).clamp(-1.0, 1.0))
         .collect()
+}
+
+fn build_wave_previews(seq: &[Vec<f32>], out_len: usize) -> Vec<Vec<f32>> {
+    seq.iter().map(|slice| build_single_wave_preview(slice, out_len)).collect()
 }
 
 #[inline]
@@ -573,7 +658,7 @@ impl Grads {
             &mut self.d_fg_h_w, &mut self.d_fg_h_b, &mut self.d_dec_w, &mut self.d_dec_b,
         ] {
             for g in s.iter_mut() {
-                *g = (*g * scale).clamp(-5.0, 5.0);
+                *g *= scale;
             }
         }
     }
@@ -658,6 +743,19 @@ impl Net {
             GRID_H, GRID_W, FORGET_MIN, BOTTLENECK_H, BOTTLENECK_W, GRID_H, GRID_W, horizon
         );
         println!("Parameter gesamt: {}", self.total_params());
+    }
+
+    fn decode_from_latent(&self, h_vec: &[f32]) -> Vec<f32> {
+        let mut h = vec![0.0_f32; BOTTLENECK_DIM];
+        for i in 0..BOTTLENECK_DIM {
+            let v = h_vec.get(i).copied().unwrap_or(0.0);
+            h[i] = if v.is_finite() { v.clamp(-4.0, 4.0) } else { 0.0 };
+        }
+        self.dec
+            .forward(&h)
+            .into_iter()
+            .map(|v| if v.is_finite() { v.clamp(-1.0, 1.0) } else { 0.0 })
+            .collect()
     }
 
     fn step_cell(&self, z_in: &[f32], h_prev: &[f32]) -> StepCache {
@@ -975,11 +1073,60 @@ fn extract_json_usize(body: &str, key: &str, default: usize) -> usize {
     extract_json_f32(body, key, default as f32).round().max(0.0) as usize
 }
 
+fn extract_json_opt_usize(body: &str, key: &str) -> Option<usize> {
+    let pat = format!("\"{}\"", key);
+    let pos = body.find(&pat)?;
+    let rest = &body[pos + pat.len()..];
+    let colon = rest.find(':')?;
+    let trimmed = rest[colon + 1..].trim_start();
+    if trimmed.starts_with("null") {
+        return None;
+    }
+    let num_str: String = trimmed.chars().take_while(|c| c.is_ascii_digit()).collect();
+    num_str.parse::<usize>().ok()
+}
+
+fn extract_json_f32_array(body: &str, key: &str) -> Vec<f32> {
+    let pat = format!("\"{}\"", key);
+    let Some(pos) = body.find(&pat) else { return Vec::new(); };
+    let rest = &body[pos + pat.len()..];
+    let Some(open) = rest.find('[') else { return Vec::new(); };
+    let mut depth = 0usize;
+    let mut end_idx = None;
+    for (i, ch) in rest[open..].char_indices() {
+        match ch {
+            '[' => depth += 1,
+            ']' => {
+                depth = depth.saturating_sub(1);
+                if depth == 0 {
+                    end_idx = Some(i);
+                    break;
+                }
+            }
+            _ => {}
+        }
+    }
+    let Some(end) = end_idx else { return Vec::new(); };
+    rest[open + 1..open + end]
+        .split(|c: char| c == ',' || c == '[' || c == ']')
+        .filter_map(|tok| {
+            let t = tok.trim();
+            if t.is_empty() { None } else { t.parse::<f32>().ok() }
+        })
+        .filter(|v| v.is_finite())
+        .collect()
+}
+
+fn extract_json_path_pairs(body: &str, key: &str) -> Vec<[f32; 2]> {
+    let flat = extract_json_f32_array(body, key);
+    flat.chunks_exact(2).map(|c| [c[0].clamp(0.0, 1.0), c[1].clamp(0.0, 1.0)]).collect()
+}
+
 fn build_state_json(st: &ServerState) -> String {
     let audio_json: Vec<String> = ALLOWED_AUDIO_FILES.iter().map(|f| format!("\"{}\"", f)).collect();
     format!(
-        "{{\"mse\":{:.6e},\"cos2\":{:.4},\"f_gate\":{:.4},\"slices\":{},\"wave_grid\":[{},{}],\"peaks\":{},\"wave_previews\":{},\"h_vecs\":{},\"routes\":{{\"fb25\":{},\"nofb\":{},\"fb70\":{},\"custom\":{}}},\"custom\":{{\"feedback_mix\":{:.3},\"rank\":{}}},\"audio\":[{}]}}",
-        st.mse, st.cos2, st.f_gate, st.h_vecs.len(), WAVE_GRID_W, WAVE_GRID_H,
+        "{{\"mse\":{:.6e},\"cos2\":{:.4},\"f_gate\":{:.4},\"slices\":{},\"tile_dim\":{},\"sample_rate\":{},\"wave_grid\":[{},{}],\"peaks\":{},\"wave_previews\":{},\"h_vecs\":{},\"routes\":{{\"fb25\":{},\"nofb\":{},\"fb70\":{},\"custom\":{}}},\"custom\":{{\"feedback_mix\":{:.3},\"rank\":{}}},\"audio\":[{}]}}",
+        st.mse, st.cos2, st.f_gate, st.net_slices.len(), TILE_DIM, EXPORT_SAMPLE_RATE, WAVE_GRID_W, WAVE_GRID_H,
         json_f32_array(&st.peaks), st.wave_previews_json, st.h_vecs_json,
         json_usize_array(&st.route_fb25), json_usize_array(&st.route_nofb),
         json_usize_array(&st.route_fb70), json_usize_array(&st.route_custom),
@@ -995,6 +1142,14 @@ fn write_http_response(stream: &mut TcpStream, status: &str, content_type: &str,
     let _ = stream.write_all(header.as_bytes());
     let _ = stream.write_all(body);
     let _ = stream.flush();
+}
+
+fn parse_slice_index(raw: &str) -> Option<usize> {
+    let trimmed = raw.strip_suffix(".wav").unwrap_or(raw);
+    if trimmed.is_empty() || !trimmed.chars().all(|c| c.is_ascii_digit()) {
+        return None;
+    }
+    trimmed.parse::<usize>().ok()
 }
 
 fn handle_client(mut stream: TcpStream, state_arc: Arc<Mutex<ServerState>>) {
@@ -1034,6 +1189,125 @@ fn handle_client(mut stream: TcpStream, state_arc: Arc<Mutex<ServerState>>) {
         ("GET", "/api/state") => {
             let json = build_state_json(&state_arc.lock().unwrap());
             write_http_response(&mut stream, "200 OK", "application/json; charset=utf-8", json.as_bytes());
+        }
+        ("GET", "/api/slices") => {
+            let (count, tile_dim) = {
+                let st = state_arc.lock().unwrap();
+                (st.net_slices.len(), TILE_DIM)
+            };
+            let json = format!(
+                "{{\"count\":{},\"sample_rate\":{},\"tile_dim\":{}}}",
+                count, EXPORT_SAMPLE_RATE, tile_dim
+            );
+            write_http_response(&mut stream, "200 OK", "application/json; charset=utf-8", json.as_bytes());
+        }
+        ("GET", p) if p.starts_with("/audio/slice/") => {
+            let raw_idx = p.trim_start_matches("/audio/slice/");
+            let Some(idx) = parse_slice_index(raw_idx) else {
+                write_http_response(&mut stream, "400 Bad Request", "text/plain", b"Invalid slice index");
+                return;
+            };
+            let slice_opt = {
+                let st = state_arc.lock().unwrap();
+                st.net_slices.get(idx).cloned()
+            };
+            let Some(samples) = slice_opt else {
+                write_http_response(&mut stream, "404 Not Found", "text/plain", b"Slice not found");
+                return;
+            };
+            match encode_wav_mono_pcm16_bytes(TARGET_SAMPLE_RATE, &samples) {
+                Ok(bytes) => write_http_response(&mut stream, "200 OK", "audio/wav", &bytes),
+                Err(_) => write_http_response(&mut stream, "500 Internal Server Error", "text/plain", b"WAV encode failed"),
+            }
+        }
+        ("POST", "/api/slice/generate") => {
+            let body_str = String::from_utf8_lossy(&body);
+            let latent_coords = extract_json_f32_array(&body_str, "latent_coords");
+            let path_pairs = extract_json_path_pairs(&body_str, "path");
+            let template_slice = extract_json_opt_usize(&body_str, "template_slice");
+            let drawn_wave = extract_json_f32_array(&body_str, "drawn_wave");
+
+            if latent_coords.is_empty() {
+                write_http_response(
+                    &mut stream,
+                    "400 Bad Request",
+                    "application/json; charset=utf-8",
+                    b"{\"error\":\"latent_coords darf nicht leer sein\"}",
+                );
+                return;
+            }
+
+            let (json, status) = {
+                let mut st = state_arc.lock().unwrap();
+                let mut h_vec = vec![0.0_f32; BOTTLENECK_DIM];
+                for (i, slot) in h_vec.iter_mut().enumerate() {
+                    let v = latent_coords.get(i).copied().unwrap_or(0.0);
+                    *slot = v.clamp(-2.5, 2.5);
+                }
+
+                if let Some(tpl_idx) = template_slice {
+                    if let Some(tpl_h) = st.h_vecs.get(tpl_idx) {
+                        for i in 0..BOTTLENECK_DIM {
+                            let tv = tpl_h.get(i).copied().unwrap_or(0.0);
+                            h_vec[i] = (h_vec[i] * 0.65 + tv * 0.35).clamp(-2.5, 2.5);
+                        }
+                    }
+                }
+
+                let mut decoded = st.net.decode_from_latent(&h_vec);
+                if !drawn_wave.is_empty() {
+                    let n_sketch = drawn_wave.len();
+                    for (i, slot) in decoded.iter_mut().enumerate() {
+                        let pos = (i as f32 / TILE_DIM.max(1) as f32) * (n_sketch - 1) as f32;
+                        let i0 = pos.floor() as usize;
+                        let i1 = (i0 + 1).min(n_sketch - 1);
+                        let frac = pos - i0 as f32;
+                        let sketch_val = drawn_wave[i0] * (1.0 - frac) + drawn_wave[i1] * frac;
+                        *slot = (*slot * 0.75 + sketch_val.clamp(-1.0, 1.0) * 0.25).clamp(-1.0, 1.0);
+                    }
+                }
+
+                let preview = build_single_wave_preview(&decoded, WAVE_PREVIEW_SAMPLES);
+                let peak = h_vec.iter().map(|v| v.abs()).fold(0.0_f32, f32::max);
+                let new_idx = st.net_slices.len();
+
+                st.h_vecs.push(h_vec.clone());
+                st.net_slices.push(decoded.clone());
+                st.seq.push(decoded);
+                st.peaks.push(peak);
+                st.route_custom.push(new_idx);
+                st.h_vecs_json = json_f32_matrix(&st.h_vecs);
+
+                let mut previews_json = st.wave_previews_json.trim().to_string();
+                let preview_json = json_f32_array(&preview);
+                if previews_json.ends_with(']') && previews_json.len() >= 2 {
+                    previews_json.pop();
+                    if previews_json.trim_end().ends_with('[') {
+                        previews_json.push_str(&preview_json);
+                    } else {
+                        previews_json.push(',');
+                        previews_json.push_str(&preview_json);
+                    }
+                    previews_json.push(']');
+                    st.wave_previews_json = previews_json;
+                }
+
+                println!(
+                    "Neues Slice #{} generiert (path_pts={}, template={:?})",
+                    new_idx,
+                    path_pairs.len(),
+                    template_slice
+                );
+
+                let resp = format!(
+                    "{{\"slice_index\":{},\"h_vec\":{},\"wave_preview\":{}}}",
+                    new_idx,
+                    json_f32_array(&h_vec),
+                    preview_json
+                );
+                (resp, "200 OK")
+            };
+            write_http_response(&mut stream, status, "application/json; charset=utf-8", json.as_bytes());
         }
         ("POST", "/api/walk") => {
             let default_steps = neighbor_walk_steps_for_clip_seconds(CLIP_SECONDS);
@@ -1094,16 +1368,32 @@ fn write_rollout_wav(work_dir: &Path, file_name: &str, samples: &[f32]) {
 }
 
 fn main() {
-    let mut args = env::args().skip(1);
+    let mut skip_train = false;
+    let mut positional: Vec<String> = Vec::new();
+    for arg in env::args().skip(1) {
+        if arg == "--skip-train" {
+            skip_train = true;
+        } else {
+            positional.push(arg);
+        }
+    }
+
+    let mut args = positional.into_iter();
     let wav_path = args.next().unwrap_or_else(|| {
-        eprintln!("Usage: <prog> <data.wav> [start_sec=29.0] [horizon_k=1] [epochs=300] [lr_start=0.01]");
+        eprintln!(
+            "Usage: <prog> <data.wav> [start_sec=29.0] [horizon_k=1] [epochs=50000] [lr_start=0.001] [lr_end=0.00001] [--skip-train]"
+        );
         std::process::exit(2);
     });
     let start_sec: f32 = args.next().and_then(|s| s.parse().ok()).unwrap_or(DEFAULT_START_SECOND);
     let horizon: usize = args.next().and_then(|s| s.parse().ok()).unwrap_or(DEFAULT_HORIZON).max(1);
     let epochs: usize = args.next().and_then(|s| s.parse().ok()).unwrap_or(DEFAULT_EPOCHS);
     let lr_start: f32 = args.next().and_then(|s| s.parse().ok()).unwrap_or(DEFAULT_LR_START);
-    let lr_end: f32 = DEFAULT_LR_END.min(lr_start);
+    let lr_end: f32 = args
+        .next()
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(DEFAULT_LR_END)
+        .clamp(0.0, lr_start);
 
     let work_dir = env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
     let wav = load_wav_mono(Path::new(&wav_path)).expect("WAV laden fehlgeschlagen");
@@ -1114,29 +1404,59 @@ fn main() {
     let wave_previews_json = json_f32_matrix(&wave_previews);
 
     let mut net = Net::new(0x2026_1221);
+    let weights_file = work_dir.join(WEIGHTS_PATH);
+    if weights_file.exists() {
+        load_weights_bin(&weights_file, &mut net).expect("weights.bin laden fehlgeschlagen");
+        println!("Gewichte geladen aus {}", weights_file.display());
+    }
     let mut adam = AdamState::new(&net);
 
     net.print_summary(horizon);
     println!("Sequenz: T={} x ({}, {}) | k={} | lr={:.2e}->{:.2e}", seq.len(), GRID_H, GRID_W, horizon, lr_start, lr_end);
 
+    let effective_epochs = if skip_train { 0 } else { epochs };
+    if skip_train && !weights_file.exists() {
+        eprintln!(
+            "Warnung: --skip-train gesetzt, aber {} existiert nicht; nutze uninitialisierte Gewichte.",
+            weights_file.display()
+        );
+    }
+
     let mut last_caches = Vec::new();
     let mut last_mse = 0.0_f32;
     let mut last_cos2 = 0.0_f32;
-    for ep in 0..epochs {
-        let lr = lr_cosine_decay(ep, epochs, lr_start, lr_end);
+
+    if effective_epochs == 0 {
         let caches = net.forward_sequence(&seq);
-        let (mse, mean_cos_sq, grads) = net.train_mse(&seq, &caches, horizon);
-        net.apply_adam(&grads, &mut adam, lr);
-        if ep == 0 || (ep + 1) % 25 == 0 || ep + 1 == epochs {
-            print_epoch_stats(ep, mse, lr, mean_cos_sq, &caches, &net);
-        }
+        let (mse, mean_cos_sq, _) = net.train_mse(&seq, &caches, horizon);
+        println!("Training uebersprungen (--skip-train) | mse {:.2e} | cos2={:.3}", mse, mean_cos_sq);
         last_caches = caches;
         last_mse = mse;
         last_cos2 = mean_cos_sq;
+    } else {
+        for ep in 0..effective_epochs {
+            let lr = lr_cosine_decay(ep, effective_epochs, lr_start, lr_end);
+            let caches = net.forward_sequence(&seq);
+            let (mse, mean_cos_sq, grads) = net.train_mse(&seq, &caches, horizon);
+            net.apply_adam(&grads, &mut adam, lr);
+            if ep == 0 || (ep + 1) % 25 == 0 || ep + 1 == effective_epochs {
+                print_epoch_stats(ep, mse, lr, mean_cos_sq, &caches, &net);
+            }
+            if SAVE_WEIGHTS_EVERY_N_STEPS > 0 && ((ep + 1) % SAVE_WEIGHTS_EVERY_N_STEPS == 0 || ep + 1 == effective_epochs) {
+                save_weights_bin(&weights_file, &net).expect("weights.bin speichern fehlgeschlagen");
+            }
+            last_caches = caches;
+            last_mse = mse;
+            last_cos2 = mean_cos_sq;
+        }
     }
 
     save_latent_wave_bmp_tiles(&work_dir.join(LATENT_BMP_PATH), &last_caches).expect("Latent-BMP fehlgeschlagen");
 
+    let net_slices: Vec<Vec<f32>> = last_caches
+        .iter()
+        .map(|c| c.pred.iter().map(|&v| if v.is_finite() { v.clamp(-1.0, 1.0) } else { 0.0 }).collect())
+        .collect();
     let h_vecs: Vec<Vec<f32>> = last_caches.iter().map(|c| c.h_vec.clone()).collect();
     let h_vecs_json = json_f32_matrix(&h_vecs);
 
@@ -1179,6 +1499,7 @@ fn main() {
         cos2: last_cos2,
         f_gate: f_gate_avg,
         seq,
+        net_slices,
         wave_previews_json,
         h_vecs,
         h_vecs_json,
@@ -1194,3 +1515,4 @@ fn main() {
     };
     run_http_server(&addr, state);
 }
+
