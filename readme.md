@@ -1,11 +1,10 @@
-# NeuroLoop · Sequencer
+# NeuroLoop · Morpher
 
-Generate dreamy loops of Audio for Beats and Remixes using a Recurrent Neural Net.
-
-## 1. What the Sequencer Does & Role of the Neural Network
-
-**NeuroLoop** embeds audio sequentially in fixed-size chunks inside a shared latent tensor space, forming a neighborhood of related patterns that can be looped for remixes or beat building blocks.
+**NeuroLoop** is a Neural Network, it embeds audio inside a shared latent space, forming a neighborhood of related patterns that can be morphed through for remixes, sound effects, collages and beat building blocks.
 
 It is written in Rust and comes with a Web Front-End, to generate Loops.
+
+Kind regards,
+Felix Bogdanski 
 
 ![Web Front-End](frontend.png)
