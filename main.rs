@@ -1,5 +1,5 @@
 use std::env;
-use std::f32::consts::{LN_2, PI};
+use std::f32::consts::PI;
 use std::fs::{self, File};
 use std::io::{self, BufRead, BufReader, BufWriter, Read, Write};
 use std::net::{TcpListener, TcpStream};
@@ -9,13 +9,6 @@ use std::thread;
 
 const TARGET_SAMPLE_RATE: usize = 16_384;
 const EXPORT_SAMPLE_RATE: u32 = 16_384;
-const CLIP_SECONDS: usize = 20;
-const CLIP_SAMPLES: usize = TARGET_SAMPLE_RATE * CLIP_SECONDS;
-const DEFAULT_START_SECOND: f32 = 29.0;
-
-const GRID_H: usize = 128;
-const GRID_W: usize = 128;
-const TILE_DIM: usize = GRID_H * GRID_W;
 
 const BOTTLENECK_H: usize = 8;
 const BOTTLENECK_W: usize = 8;
@@ -25,18 +18,15 @@ const WAVE_GRID_W: usize = 16;
 const WAVE_GRID_H: usize = 16;
 const WAVE_PREVIEW_SAMPLES: usize = WAVE_GRID_W * WAVE_GRID_H;
 
-const LEAKY_ALPHA: f32 = 0.1;
-const FORGET_MIN: f32 = 0.25;
-const FORGET_SPAN: f32 = 1.0 - FORGET_MIN;
-
-const DECORR_WEIGHT: f32 = 3.0e-8;
 const ENERGY_BALANCE_WEIGHT: f32 = 1.0e-8;
 const LATENT_NORM_WEIGHT: f32 = 1.0e-8;
+const TARGET_LATENT_NORM: f32 = 1.5;
+
+const LATENT_JITTER_STD: f32 = 0.04;
+const MIXUP_WEIGHT: f32 = 0.25;
 
 const MORPH_SUBSTEPS: usize = 8;
-const MORPH_ORDER: [usize; 12] = [0, 5, 9, 2, 11, 4, 8, 1, 10, 6, 3, 7];
 
-const NEIGHBOR_WALK_STEPS: usize = 24;
 const NEIGHBOR_RANK: usize = 1;
 const NEIGHBOR_SKIP_NATURAL_NEXT: bool = true;
 const NEIGHBOR_FEEDBACK_MIX: f32 = 0.70;
@@ -44,22 +34,27 @@ const NEIGHBOR_COOLDOWN_PENALTY: f32 = 0.35;
 const NEIGHBOR_COOLDOWN_DECAY: f32 = 0.70;
 
 const DEFAULT_HORIZON: usize = 1;
-const DEFAULT_EPOCHS: usize = 50000;
+const DEFAULT_EPOCHS: usize = 1000000;
 const DEFAULT_LR_START: f32 = 0.001;
 const DEFAULT_LR_END: f32 = 0.0001;
 
 const WEIGHTS_PATH: &str = "weights.bin";
 const SAVE_WEIGHTS_EVERY_N_STEPS: usize = 250;
-const WEIGHTS_MAGIC: &[u8; 8] = b"NLOOPW01";
+const WEIGHTS_MAGIC: &[u8; 8] = b"NLPTANH2";
+
+const GEMM_TILE_M: usize = 8;
+const GEMM_TILE_N: usize = 64;
+const GEMM_TILE_K: usize = 64;
 
 const ROLLOUT_PATH: &str = "rollout.wav";
-const MULTI_ROLLOUT_PATH: &str = "rollout_all12.wav";
+const MULTI_ROLLOUT_PATH: &str = "rollout_all5.wav";
 const MORPH_ROLLOUT_PATH: &str = "rollout_latent_morph.wav";
 const WALK_FB25_PATH: &str = "rollout_latent_walk.wav";
 const WALK_NOFB_PATH: &str = "rollout_latent_walk_nofb.wav";
 const WALK_FB70_PATH: &str = "rollout_latent_walk_fb70.wav";
 const WALK_CUSTOM_PATH: &str = "rollout_latent_walk_custom.wav";
 const LATENT_BMP_PATH: &str = "latent.bmp";
+const LATENT_CLOUD_3D_BMP_PATH: &str = "latent_cloud_3d.bmp";
 const DEFAULT_SERVER_ADDR: &str = "127.0.0.1:7878";
 
 const ALLOWED_AUDIO_FILES: [&str; 7] = [
@@ -72,9 +67,271 @@ const ALLOWED_AUDIO_FILES: [&str; 7] = [
     MULTI_ROLLOUT_PATH,
 ];
 
-fn neighbor_walk_steps_for_clip_seconds(clip_seconds: usize) -> usize {
-    let total_samples = TARGET_SAMPLE_RATE.saturating_mul(clip_seconds);
-    total_samples.div_ceil(TILE_DIM).max(1)
+#[derive(Clone, Debug)]
+struct SliceSpec {
+    name: String,
+    start_sec: f32,
+    end_sec: f32,
+}
+
+impl SliceSpec {
+    fn duration_sec(&self) -> f32 {
+        (self.end_sec - self.start_sec).max(0.0)
+    }
+
+    fn len_samples(&self) -> usize {
+        ((self.duration_sec() * TARGET_SAMPLE_RATE as f32).round() as usize).max(1)
+    }
+}
+
+fn parse_slices_json(path: &Path) -> io::Result<Vec<SliceSpec>> {
+    let raw = fs::read_to_string(path)?;
+    let bytes = raw.as_bytes();
+    let mut i = 0usize;
+
+    let skip_ws = |idx: &mut usize, b: &[u8]| {
+        while *idx < b.len() && b[*idx].is_ascii_whitespace() {
+            *idx += 1;
+        }
+    };
+
+    let parse_string = |idx: &mut usize, b: &[u8]| -> Result<String, String> {
+        skip_ws(idx, b);
+        if *idx >= b.len() || b[*idx] != b'"' {
+            return Err("Erwarte '\"' fuer Slice-Key".to_string());
+        }
+        *idx += 1;
+        let start = *idx;
+        while *idx < b.len() && b[*idx] != b'"' {
+            if b[*idx] == b'\\' {
+                *idx += 1;
+            }
+            *idx += 1;
+        }
+        if *idx >= b.len() {
+            return Err("Unabgeschlossener String in slices.json".to_string());
+        }
+        let s = String::from_utf8_lossy(&b[start..*idx]).to_string();
+        *idx += 1;
+        Ok(s)
+    };
+
+    let parse_number = |idx: &mut usize, b: &[u8]| -> Result<f32, String> {
+        skip_ws(idx, b);
+        let start = *idx;
+        while *idx < b.len()
+            && (b[*idx].is_ascii_digit()
+                || b[*idx] == b'-'
+                || b[*idx] == b'+'
+                || b[*idx] == b'.'
+                || b[*idx] == b'e'
+                || b[*idx] == b'E')
+        {
+            *idx += 1;
+        }
+        let txt = std::str::from_utf8(&b[start..*idx]).map_err(|e| e.to_string())?;
+        let val = txt
+            .trim()
+            .parse::<f32>()
+            .map_err(|_| format!("Ungueltige Zahl in slices.json: '{}'", txt))?;
+        if !val.is_finite() {
+            return Err("Nicht-endliche Zahl in slices.json".to_string());
+        }
+        Ok(val)
+    };
+
+    skip_ws(&mut i, bytes);
+    if i >= bytes.len() || bytes[i] != b'{' {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "slices.json muss ein JSON-Objekt {...} sein",
+        ));
+    }
+    i += 1;
+
+    let mut entries: Vec<(Option<usize>, SliceSpec)> = Vec::new();
+    loop {
+        skip_ws(&mut i, bytes);
+        if i < bytes.len() && bytes[i] == b'}' {
+            break;
+        }
+        let key = parse_string(&mut i, bytes)
+            .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
+        skip_ws(&mut i, bytes);
+        if i >= bytes.len() || bytes[i] != b':' {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                format!("Erwarte ':' nach Key '{}'", key),
+            ));
+        }
+        i += 1;
+        skip_ws(&mut i, bytes);
+        if i >= bytes.len() || bytes[i] != b'[' {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                format!("Erwarte '[start, end]' fuer '{}'", key),
+            ));
+        }
+        i += 1;
+        let start_sec = parse_number(&mut i, bytes)
+            .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
+        skip_ws(&mut i, bytes);
+        if i >= bytes.len() || bytes[i] != b',' {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                format!("Erwarte ',' in Slice '{}'", key),
+            ));
+        }
+        i += 1;
+        let end_sec = parse_number(&mut i, bytes)
+            .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
+        skip_ws(&mut i, bytes);
+        if i >= bytes.len() || bytes[i] != b']' {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                format!("Erwarte ']' in Slice '{}'", key),
+            ));
+        }
+        i += 1;
+
+        if start_sec < 0.0 || end_sec <= start_sec {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                format!(
+                    "Ungueltiger Zeitbereich fuer '{}': [{}, {}]",
+                    key, start_sec, end_sec
+                ),
+            ));
+        }
+
+        let slice_num = key
+            .strip_prefix("slice_")
+            .and_then(|rest| rest.parse::<usize>().ok());
+
+        entries.push((
+            slice_num,
+            SliceSpec {
+                name: key,
+                start_sec,
+                end_sec,
+            },
+        ));
+
+        skip_ws(&mut i, bytes);
+        if i < bytes.len() && bytes[i] == b',' {
+            i += 1;
+            continue;
+        } else if i < bytes.len() && bytes[i] == b'}' {
+            break;
+        } else {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "Unerwartetes Zeichen in slices.json",
+            ));
+        }
+    }
+
+    if entries.is_empty() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "slices.json enthaelt keine Slices",
+        ));
+    }
+
+    entries.sort_by(|a, b| match (a.0, b.0) {
+        (Some(na), Some(nb)) => na.cmp(&nb),
+        (Some(_), None) => std::cmp::Ordering::Less,
+        (None, Some(_)) => std::cmp::Ordering::Greater,
+        (None, None) => a.1.name.cmp(&b.1.name),
+    });
+
+    Ok(entries.into_iter().map(|(_, s)| s).collect())
+}
+
+fn len_feature_from_samples(len_samples: usize) -> f32 {
+    let ref_len = TARGET_SAMPLE_RATE.max(1) as f32;
+    ((len_samples.max(1) as f32) / ref_len).ln().clamp(-2.0, 2.0)
+}
+
+fn pack_dense_window(samples: &[f32], len_samples: usize, max_slice_samples: usize) -> Vec<f32> {
+    let enc_in_dim = max_slice_samples + 1;
+    let mut x = vec![0.0_f32; enc_in_dim];
+    let n = len_samples.min(samples.len()).min(max_slice_samples);
+    for i in 0..n {
+        x[i] = if samples[i].is_finite() {
+            samples[i].clamp(-1.0, 1.0)
+        } else {
+            0.0
+        };
+    }
+    x[max_slice_samples] = len_feature_from_samples(n.max(1));
+    x
+}
+
+fn gemm_nn_acc(m: usize, n: usize, k: usize, a: &[f32], b: &[f32], c: &mut [f32]) {
+    for i0 in (0..m).step_by(GEMM_TILE_M) {
+        let i_max = (i0 + GEMM_TILE_M).min(m);
+        for p0 in (0..k).step_by(GEMM_TILE_K) {
+            let p_max = (p0 + GEMM_TILE_K).min(k);
+            for j0 in (0..n).step_by(GEMM_TILE_N) {
+                let j_max = (j0 + GEMM_TILE_N).min(n);
+                for i in i0..i_max {
+                    let a_row = &a[i * k..i * k + k];
+                    let c_row = &mut c[i * n..i * n + n];
+                    for p in p0..p_max {
+                        let a_ip = a_row[p];
+                        let b_row = &b[p * n..p * n + n];
+                        for j in j0..j_max {
+                            c_row[j] += a_ip * b_row[j];
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn gemm_nt_acc(m: usize, n: usize, k: usize, a: &[f32], b_nk: &[f32], c: &mut [f32]) {
+    for i0 in (0..m).step_by(GEMM_TILE_M) {
+        let i_max = (i0 + GEMM_TILE_M).min(m);
+        for j0 in (0..n).step_by(GEMM_TILE_N) {
+            let j_max = (j0 + GEMM_TILE_N).min(n);
+            for i in i0..i_max {
+                let a_row = &a[i * k..i * k + k];
+                let c_row = &mut c[i * n..i * n + n];
+                for j in j0..j_max {
+                    let b_row = &b_nk[j * k..j * k + k];
+                    let mut sum = c_row[j];
+                    for p in 0..k {
+                        sum += a_row[p] * b_row[p];
+                    }
+                    c_row[j] = sum;
+                }
+            }
+        }
+    }
+}
+
+fn gemm_tn_acc(m: usize, n: usize, k: usize, a_mk: &[f32], b_kn: &[f32], c: &mut [f32]) {
+    for i0 in (0..m).step_by(GEMM_TILE_M) {
+        let i_max = (i0 + GEMM_TILE_M).min(m);
+        for p0 in (0..k).step_by(GEMM_TILE_K) {
+            let p_max = (p0 + GEMM_TILE_K).min(k);
+            for j0 in (0..n).step_by(GEMM_TILE_N) {
+                let j_max = (j0 + GEMM_TILE_N).min(n);
+                for p in p0..p_max {
+                    let b_row = &b_kn[p * n..p * n + n];
+                    for i in i0..i_max {
+                        let a_ip = a_mk[i * k + p];
+                        let c_row = &mut c[i * n..i * n + n];
+                        for j in j0..j_max {
+                            c_row[j] += a_ip * b_row[j];
+                        }
+                    }
+                }
+            }
+        }
+    }
 }
 
 fn write_f32_slice<W: Write>(w: &mut W, s: &[f32]) -> io::Result<()> {
@@ -114,9 +371,10 @@ fn save_weights_bin(path: &Path, net: &Net) -> io::Result<()> {
     {
         let mut w = BufWriter::new(File::create(&tmp_path)?);
         w.write_all(WEIGHTS_MAGIC)?;
-        w.write_all(&(TILE_DIM as u32).to_le_bytes())?;
+        w.write_all(&(net.enc.in_dim as u32).to_le_bytes())?;
         w.write_all(&(BOTTLENECK_DIM as u32).to_le_bytes())?;
-        for l in [&net.enc, &net.fg_z, &net.fg_h, &net.dec] {
+        w.write_all(&(net.dec.out_dim as u32).to_le_bytes())?;
+        for l in [&net.enc, &net.dec] {
             write_f32_slice(&mut w, &l.w)?;
             write_f32_slice(&mut w, &l.b)?;
         }
@@ -130,20 +388,28 @@ fn load_weights_bin(path: &Path, net: &mut Net) -> io::Result<()> {
     let mut magic = [0u8; 8];
     r.read_exact(&mut magic)?;
     if &magic != WEIGHTS_MAGIC {
-        return Err(io::Error::new(io::ErrorKind::InvalidData, "Ungueltiger weights.bin-Header"));
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "Ungueltiger weights.bin-Header (NLPTANH2 erwartet)",
+        ));
     }
     let mut dim_buf = [0u8; 4];
     r.read_exact(&mut dim_buf)?;
-    let tile_dim = u32::from_le_bytes(dim_buf) as usize;
+    let enc_in = u32::from_le_bytes(dim_buf) as usize;
     r.read_exact(&mut dim_buf)?;
     let bn_dim = u32::from_le_bytes(dim_buf) as usize;
-    if tile_dim != TILE_DIM || bn_dim != BOTTLENECK_DIM {
+    r.read_exact(&mut dim_buf)?;
+    let dec_out = u32::from_le_bytes(dim_buf) as usize;
+    if enc_in != net.enc.in_dim || bn_dim != BOTTLENECK_DIM || dec_out != net.dec.out_dim {
         return Err(io::Error::new(
             io::ErrorKind::InvalidData,
-            format!("Dimensionen passen nicht: {tile_dim}x{bn_dim}"),
+            format!(
+                "Dimensionen passen nicht: Datei {}x{}x{}, Netz {}x{}x{}",
+                enc_in, bn_dim, dec_out, net.enc.in_dim, BOTTLENECK_DIM, net.dec.out_dim
+            ),
         ));
     }
-    for l in [&mut net.enc, &mut net.fg_z, &mut net.fg_h, &mut net.dec] {
+    for l in [&mut net.enc, &mut net.dec] {
         l.w = read_f32_vec(&mut r, l.w.len())?;
         l.b = read_f32_vec(&mut r, l.b.len())?;
     }
@@ -154,8 +420,13 @@ fn load_weights_bin(path: &Path, net: &mut Net) -> io::Result<()> {
 struct ServerState {
     mse: f32,
     cos2: f32,
-    f_gate: f32,
+    latent_norm: f32,
+    song: Vec<f32>,
     seq: Vec<Vec<f32>>,
+    lengths: Vec<usize>,
+    slice_starts_sec: Vec<f32>,
+    slice_starts_samples: Vec<usize>,
+    max_slice_samples: usize,
     net_slices: Vec<Vec<f32>>,
     wave_previews_json: String,
     h_vecs: Vec<Vec<f32>>,
@@ -370,7 +641,16 @@ fn put_pixel_rgb(rgb: &mut [u8], width: usize, height: usize, x: isize, y: isize
     rgb[idx..idx + 3].copy_from_slice(&col);
 }
 
-fn draw_line_rgb(rgb: &mut [u8], width: usize, height: usize, x0: isize, y0: isize, x1: isize, y1: isize, col: [u8; 3]) {
+fn draw_line_rgb(
+    rgb: &mut [u8],
+    width: usize,
+    height: usize,
+    x0: isize,
+    y0: isize,
+    x1: isize,
+    y1: isize,
+    col: [u8; 3],
+) {
     let (mut x, mut y) = (x0, y0);
     let dx = (x1 - x0).abs();
     let sx = if x0 < x1 { 1 } else { -1 };
@@ -395,16 +675,210 @@ fn draw_line_rgb(rgb: &mut [u8], width: usize, height: usize, x0: isize, y0: isi
     }
 }
 
-fn save_latent_wave_bmp_tiles(path: &Path, caches: &[StepCache]) -> io::Result<()> {
-    let slices = caches.len().min(12).max(1);
+fn draw_filled_circle_rgb(
+    rgb: &mut [u8],
+    width: usize,
+    height: usize,
+    cx: isize,
+    cy: isize,
+    radius: isize,
+    col: [u8; 3],
+) {
+    let r2 = radius * radius;
+    for dy in -radius..=radius {
+        for dx in -radius..=radius {
+            if dx * dx + dy * dy <= r2 {
+                put_pixel_rgb(rgb, width, height, cx + dx, cy + dy, col);
+            }
+        }
+    }
+}
+
+fn project_latent_3d_cloud_for_slice(h_vec: &[f32], slice_idx: usize) -> Vec<[f32; 3]> {
+    if h_vec.is_empty() {
+        return vec![[0.0, 0.0, 0.0]];
+    }
+
+    let h: Vec<f32> = h_vec
+        .iter()
+        .map(|v| if v.is_finite() { v.clamp(-4.0, 4.0) } else { 0.0 })
+        .collect();
+
+    let mut pts = Vec::new();
+    let patch_count = 8usize;
+    let step = (h.len() / patch_count).max(1);
+    for p in 0..patch_count {
+        let start = (p * step).min(h.len().saturating_sub(1));
+        let end = (start + step).min(h.len());
+        let win = &h[start..end];
+        let third = (win.len() / 3).max(1);
+
+        let avg = |s: &[f32]| -> f32 {
+            if s.is_empty() { 0.0 } else { s.iter().sum::<f32>() / s.len() as f32 }
+        };
+
+        let x = avg(&win[..third.min(win.len())]);
+        let y = avg(&win[third.min(win.len())..(2 * third).min(win.len())]);
+        let z = avg(&win[(2 * third).min(win.len())..]);
+        pts.push([x, y, z]);
+    }
+
+    let center = pts.iter().fold([0.0_f32; 3], |acc, p| [acc[0] + p[0], acc[1] + p[1], acc[2] + p[2]]);
+    let inv = 1.0 / pts.len().max(1) as f32;
+    let c = [center[0] * inv, center[1] * inv, center[2] * inv];
+
+    let mut rng: u32 = 0x9E37_79B9_u32.wrapping_add((slice_idx as u32 + 1) * 0x85EB_CA6B);
+    for _ in 0..10 {
+        let dx = sym_uniform(&mut rng, 0.14);
+        let dy = sym_uniform(&mut rng, 0.14);
+        let dz = sym_uniform(&mut rng, 0.14);
+        pts.push([c[0] + dx, c[1] + dy, c[2] + dz]);
+    }
+
+    pts
+}
+
+fn save_latent_cloud_3d_bmp(path: &Path, h_vecs: &[Vec<f32>], lengths: &[usize], max_slice_samples: usize) -> io::Result<()> {
+    let width = 768usize;
+    let height = 576usize;
+    let mut rgb = vec![14u8; width * height * 3];
+
+    if h_vecs.is_empty() {
+        return save_bmp_rgb(path, width, height, &rgb);
+    }
+
+    let clouds: Vec<Vec<[f32; 3]>> = h_vecs
+        .iter()
+        .enumerate()
+        .map(|(i, h)| project_latent_3d_cloud_for_slice(h, i))
+        .collect();
+
+    let max_abs = clouds
+        .iter()
+        .flat_map(|cloud| cloud.iter().flat_map(|p| p.iter()))
+        .map(|v| v.abs())
+        .fold(0.0_f32, f32::max)
+        .max(1e-4);
+
+    let yaw = 0.62_f32;
+    let pitch = 0.42_f32;
+    let (cy, sy) = (yaw.cos(), yaw.sin());
+    let (cp, sp) = (pitch.cos(), pitch.sin());
+    let scale = 190.0_f32 / max_abs;
+    let cx = (width / 2) as f32;
+    let cy_screen = (height / 2) as f32;
+
+    let project_screen = |p: [f32; 3]| -> (isize, isize, f32) {
+        let x0 = p[0] * cy - p[2] * sy;
+        let z0 = p[0] * sy + p[2] * cy;
+        let y1 = p[1] * cp - z0 * sp;
+        let z1 = p[1] * sp + z0 * cp;
+        let sx = (cx + x0 * scale).round() as isize;
+        let sy_px = (cy_screen - y1 * scale).round() as isize;
+        (sx, sy_px, z1)
+    };
+
+    let axis_len = max_abs * 1.15;
+    let origin = project_screen([0.0, 0.0, 0.0]);
+    for (vec_end, col) in [
+        ([axis_len, 0.0, 0.0], [180u8, 65u8, 65u8]),
+        ([0.0, axis_len, 0.0], [65u8, 180u8, 95u8]),
+        ([0.0, 0.0, axis_len], [75u8, 130u8, 220u8]),
+    ] {
+        let end = project_screen(vec_end);
+        draw_line_rgb(&mut rgb, width, height, origin.0, origin.1, end.0, end.1, col);
+    }
+
+    let palette: [[u8; 3]; 5] = [
+        [255, 165, 80],
+        [110, 195, 255],
+        [140, 235, 150],
+        [235, 135, 175],
+        [220, 210, 110],
+    ];
+
+    struct DrawPt {
+        depth: f32,
+        sx: isize,
+        sy: isize,
+        radius: isize,
+        col: [u8; 3],
+        outline: bool,
+    }
+    let mut draw_pts: Vec<DrawPt> = Vec::new();
+    let denom = max_slice_samples.max(1) as f32;
+
+    for (s_idx, cloud) in clouds.iter().enumerate() {
+        let base_col = palette[s_idx % palette.len()];
+        let len_samples = lengths.get(s_idx).copied().unwrap_or(TARGET_SAMPLE_RATE) as f32;
+        let base_r = (3.0 + (len_samples / denom) * 3.0).round() as isize;
+
+        let mut prev_proj: Option<(isize, isize)> = None;
+        for (p_idx, &pt) in cloud.iter().enumerate() {
+            let (sx, sy_px, depth) = project_screen(pt);
+            let is_patch = p_idx < 8;
+
+            if is_patch {
+                if let Some((px, py)) = prev_proj {
+                    let edge_col = [base_col[0] / 3, base_col[1] / 3, base_col[2] / 3];
+                    draw_line_rgb(&mut rgb, width, height, px, py, sx, sy_px, edge_col);
+                }
+                prev_proj = Some((sx, sy_px));
+            }
+
+            let depth_t = ((depth / (max_abs * 1.4).max(1e-4)) * 0.5 + 0.5).clamp(0.0, 1.0);
+            let shade = 0.55 + 0.45 * depth_t;
+            let col = [
+                (base_col[0] as f32 * shade).clamp(0.0, 255.0) as u8,
+                (base_col[1] as f32 * shade).clamp(0.0, 255.0) as u8,
+                (base_col[2] as f32 * shade).clamp(0.0, 255.0) as u8,
+            ];
+
+            draw_pts.push(DrawPt {
+                depth,
+                sx,
+                sy: sy_px,
+                radius: if is_patch { base_r } else { (base_r - 1).max(2) },
+                col,
+                outline: p_idx == 0,
+            });
+        }
+    }
+
+    let centers: Vec<(isize, isize)> = clouds
+        .iter()
+        .map(|cloud| {
+            let n = cloud.len().max(1) as f32;
+            let sum = cloud.iter().fold([0.0_f32; 3], |a, p| [a[0] + p[0], a[1] + p[1], a[2] + p[2]]);
+            let (sx, sy_px, _) = project_screen([sum[0] / n, sum[1] / n, sum[2] / n]);
+            (sx, sy_px)
+        })
+        .collect();
+    for i in 1..centers.len() {
+        draw_line_rgb(&mut rgb, width, height, centers[i - 1].0, centers[i - 1].1, centers[i].0, centers[i].1, [110, 120, 140]);
+    }
+
+    draw_pts.sort_by(|a, b| a.depth.partial_cmp(&b.depth).unwrap_or(std::cmp::Ordering::Equal));
+    for pt in draw_pts {
+        if pt.outline {
+            draw_filled_circle_rgb(&mut rgb, width, height, pt.sx, pt.sy, pt.radius + 2, [245, 248, 255]);
+        }
+        draw_filled_circle_rgb(&mut rgb, width, height, pt.sx, pt.sy, pt.radius, pt.col);
+    }
+
+    save_bmp_rgb(path, width, height, &rgb)
+}
+
+fn save_latent_wave_bmp_tiles(path: &Path, h_vecs: &[Vec<f32>]) -> io::Result<()> {
+    let slices = h_vecs.len().min(12).max(1);
     let (cols, rows, tile_w, tile_h, gap, pad_in) = (4usize, 3usize, 128usize, 64usize, 6usize, 4usize);
     let width = cols * (tile_w + gap) + gap;
     let height = rows * (tile_h + gap) + gap;
 
     let mut max_abs = 0.0_f32;
     let mut per_frame_max = Vec::with_capacity(slices);
-    for c in caches.iter().take(slices) {
-        let fmax = c.h_vec.iter().filter(|v| v.is_finite()).map(|v| v.abs()).fold(0.0_f32, f32::max);
+    for h in h_vecs.iter().take(slices) {
+        let fmax = h.iter().filter(|v| v.is_finite()).map(|v| v.abs()).fold(0.0_f32, f32::max);
         max_abs = max_abs.max(fmax);
         per_frame_max.push(fmax);
     }
@@ -416,7 +890,11 @@ fn save_latent_wave_bmp_tiles(path: &Path, caches: &[StepCache]) -> io::Result<(
 
     let mut rgb = vec![18u8; width * height * 3];
     let (bg_tile, border_col, zero_col, wave_col, peak_col) = (
-        [28u8, 30u8, 36u8], [65u8, 72u8, 84u8], [52u8, 58u8, 68u8], [90u8, 215u8, 255u8], [255u8, 185u8, 80u8],
+        [28u8, 30u8, 36u8],
+        [65u8, 72u8, 84u8],
+        [52u8, 58u8, 68u8],
+        [90u8, 215u8, 255u8],
+        [255u8, 185u8, 80u8],
     );
     let sample_count = WAVE_GRID_W * WAVE_GRID_H;
 
@@ -437,7 +915,7 @@ fn save_latent_wave_bmp_tiles(path: &Path, caches: &[StepCache]) -> io::Result<(
         let mid_y = (plot_y0 + plot_h / 2) as isize;
         draw_line_rgb(&mut rgb, width, height, plot_x0 as isize, mid_y, (plot_x0 + plot_w - 1) as isize, mid_y, zero_col);
 
-        let h_vec = &caches[s].h_vec;
+        let h_vec = &h_vecs[s];
         let n = h_vec.len().min(sample_count).max(1);
         let mut prev_pt: Option<(isize, isize, f32)> = None;
         for i in 0..n {
@@ -458,18 +936,24 @@ fn save_latent_wave_bmp_tiles(path: &Path, caches: &[StepCache]) -> io::Result<(
     save_bmp_rgb(path, width, height, &rgb)
 }
 
-fn extract_segment(song: &[f32], sr: usize, start_sec: f32) -> Vec<f32> {
-    if song.is_empty() {
-        return vec![0.0; CLIP_SAMPLES];
-    }
-    let start = (start_sec * sr as f32).round().max(0.0) as usize;
-    (0..CLIP_SAMPLES).map(|i| song[(start + i) % song.len()].clamp(-1.0, 1.0)).collect()
-}
+fn build_slices_from_song(song: &[f32], sr: usize, specs: &[SliceSpec]) -> (Vec<Vec<f32>>, Vec<usize>, usize) {
+    let lengths: Vec<usize> = specs.iter().map(|s| s.len_samples()).collect();
+    let max_slice_samples = lengths.iter().copied().max().unwrap_or(1).max(1);
+    let mut seq = Vec::with_capacity(specs.len());
 
-fn make_tensor_sequence(x_m11: &[f32]) -> Vec<Vec<f32>> {
-    (0..CLIP_SAMPLES / TILE_DIM)
-        .map(|t| x_m11[t * TILE_DIM..(t + 1) * TILE_DIM].to_vec())
-        .collect()
+    for (spec, &len) in specs.iter().zip(lengths.iter()) {
+        if song.is_empty() {
+            seq.push(pack_dense_window(&[], len, max_slice_samples));
+            continue;
+        }
+        let start = (spec.start_sec * sr as f32).round().max(0.0) as usize;
+        let slice_samples: Vec<f32> = (0..len)
+            .map(|i| song[(start + i) % song.len()].clamp(-1.0, 1.0))
+            .collect();
+        seq.push(pack_dense_window(&slice_samples, len, max_slice_samples));
+    }
+
+    (seq, lengths, max_slice_samples)
 }
 
 fn build_single_wave_preview(slice: &[f32], out_len: usize) -> Vec<f32> {
@@ -483,8 +967,14 @@ fn build_single_wave_preview(slice: &[f32], out_len: usize) -> Vec<f32> {
         .collect()
 }
 
-fn build_wave_previews(seq: &[Vec<f32>], out_len: usize) -> Vec<Vec<f32>> {
-    seq.iter().map(|slice| build_single_wave_preview(slice, out_len)).collect()
+fn build_wave_previews(seq: &[Vec<f32>], lengths: &[usize], max_slice_samples: usize, out_len: usize) -> Vec<Vec<f32>> {
+    seq.iter()
+        .enumerate()
+        .map(|(i, x)| {
+            let len = lengths.get(i).copied().unwrap_or(max_slice_samples).min(x.len());
+            build_single_wave_preview(&x[..len], out_len)
+        })
+        .collect()
 }
 
 #[inline]
@@ -503,18 +993,13 @@ fn sym_uniform(state: &mut u32, limit: f32) -> f32 {
 }
 
 #[inline]
-fn leaky_relu(x: f32) -> f32 {
-    if x >= 0.0 { x } else { LEAKY_ALPHA * x }
+fn tanh_act(x: f32) -> f32 {
+    x.tanh()
 }
 
 #[inline]
-fn leaky_relu_deriv(x: f32) -> f32 {
-    if x >= 0.0 { 1.0 } else { LEAKY_ALPHA }
-}
-
-#[inline]
-fn sigmoid_2(x: f32) -> f32 {
-    1.0 / (1.0 + (2.0_f32).powf(-x.clamp(-20.0, 20.0)))
+fn tanh_deriv(h: f32) -> f32 {
+    (1.0 - h * h).max(0.0)
 }
 
 #[inline]
@@ -581,28 +1066,22 @@ struct Linear {
 
 impl Linear {
     fn new(in_dim: usize, out_dim: usize, rng: &mut u32, init_bias: f32) -> Self {
-        let lim = (1.0_f32 / in_dim as f32).sqrt();
+        let lim = (1.0_f32 / in_dim.max(1) as f32).sqrt();
         let w = (0..out_dim * in_dim).map(|_| sym_uniform(rng, lim)).collect();
         Self { w, b: vec![init_bias; out_dim], in_dim, out_dim }
     }
 
-    #[inline]
-    fn forward_into(&self, x: &[f32], y: &mut [f32]) {
-        y.copy_from_slice(&self.b);
-        for o in 0..self.out_dim {
-            let row = &self.w[o * self.in_dim..(o + 1) * self.in_dim];
-            let mut acc = y[o];
-            for i in 0..self.in_dim {
-                acc += row[i] * x[i];
-            }
-            y[o] = acc;
+    fn forward_batch(&self, x_batch: &[f32], batch_t: usize) -> Vec<f32> {
+        let mut out = vec![0.0_f32; batch_t * self.out_dim];
+        for t in 0..batch_t {
+            out[t * self.out_dim..(t + 1) * self.out_dim].copy_from_slice(&self.b);
         }
+        gemm_nt_acc(batch_t, self.out_dim, self.in_dim, x_batch, &self.w, &mut out);
+        out
     }
 
     fn forward(&self, x: &[f32]) -> Vec<f32> {
-        let mut y = vec![0.0_f32; self.out_dim];
-        self.forward_into(x, &mut y);
-        y
+        self.forward_batch(x, 1)
     }
 
     fn positive_weight_count(&self) -> usize {
@@ -612,28 +1091,26 @@ impl Linear {
 
 struct Net {
     enc: Linear,
-    fg_z: Linear,
-    fg_h: Linear,
     dec: Linear,
+    max_slice_samples: usize,
+    enc_in_dim: usize,
 }
 
-struct StepCache {
-    z_in: Vec<f32>,
-    h_prev: Vec<f32>,
-    f_sig: Vec<f32>,
-    f_gate: Vec<f32>,
+struct GemmBatchCache {
+    t_len: usize,
+    max_len: usize,
+    lengths: Vec<usize>,
+    z_mat: Vec<f32>,
+    target_mat: Vec<f32>,
     h_pre: Vec<f32>,
     h_vec: Vec<f32>,
+    h_dec: Vec<f32>,
     pred: Vec<f32>,
 }
 
 struct Grads {
     d_enc_w: Vec<f32>,
     d_enc_b: Vec<f32>,
-    d_fg_z_w: Vec<f32>,
-    d_fg_z_b: Vec<f32>,
-    d_fg_h_w: Vec<f32>,
-    d_fg_h_b: Vec<f32>,
     d_dec_w: Vec<f32>,
     d_dec_b: Vec<f32>,
 }
@@ -643,20 +1120,13 @@ impl Grads {
         Self {
             d_enc_w: vec![0.0; m.enc.w.len()],
             d_enc_b: vec![0.0; m.enc.b.len()],
-            d_fg_z_w: vec![0.0; m.fg_z.w.len()],
-            d_fg_z_b: vec![0.0; m.fg_z.b.len()],
-            d_fg_h_w: vec![0.0; m.fg_h.w.len()],
-            d_fg_h_b: vec![0.0; m.fg_h.b.len()],
             d_dec_w: vec![0.0; m.dec.w.len()],
             d_dec_b: vec![0.0; m.dec.b.len()],
         }
     }
 
-    fn clip_and_scale(&mut self, scale: f32) {
-        for s in [
-            &mut self.d_enc_w, &mut self.d_enc_b, &mut self.d_fg_z_w, &mut self.d_fg_z_b,
-            &mut self.d_fg_h_w, &mut self.d_fg_h_b, &mut self.d_dec_w, &mut self.d_dec_b,
-        ] {
+    fn scale(&mut self, scale: f32) {
+        for s in [&mut self.d_enc_w, &mut self.d_enc_b, &mut self.d_dec_w, &mut self.d_dec_b] {
             for g in s.iter_mut() {
                 *g *= scale;
             }
@@ -691,10 +1161,6 @@ impl AdamSlot {
 struct AdamState {
     enc_w: AdamSlot,
     enc_b: AdamSlot,
-    fg_z_w: AdamSlot,
-    fg_z_b: AdamSlot,
-    fg_h_w: AdamSlot,
-    fg_h_b: AdamSlot,
     dec_w: AdamSlot,
     dec_b: AdamSlot,
 }
@@ -704,10 +1170,6 @@ impl AdamState {
         Self {
             enc_w: AdamSlot::new(m.enc.w.len()),
             enc_b: AdamSlot::new(m.enc.b.len()),
-            fg_z_w: AdamSlot::new(m.fg_z.w.len()),
-            fg_z_b: AdamSlot::new(m.fg_z.b.len()),
-            fg_h_w: AdamSlot::new(m.fg_h.w.len()),
-            fg_h_b: AdamSlot::new(m.fg_h.b.len()),
             dec_w: AdamSlot::new(m.dec.w.len()),
             dec_b: AdamSlot::new(m.dec.b.len()),
         }
@@ -715,121 +1177,205 @@ impl AdamState {
 }
 
 impl Net {
-    fn new(seed: u32) -> Self {
+    fn new(seed: u32, max_slice_samples: usize) -> Self {
+        let max_len = max_slice_samples.max(1);
+        let enc_in_dim = max_len + 1;
         let mut rng = seed;
         Self {
-            enc: Linear::new(TILE_DIM, BOTTLENECK_DIM, &mut rng, 0.0),
-            fg_z: Linear::new(TILE_DIM, BOTTLENECK_DIM, &mut rng, 0.0),
-            fg_h: Linear::new(BOTTLENECK_DIM, BOTTLENECK_DIM, &mut rng, 0.0),
-            dec: Linear::new(BOTTLENECK_DIM, TILE_DIM, &mut rng, 0.0),
+            enc: Linear::new(enc_in_dim, BOTTLENECK_DIM, &mut rng, 0.0),
+            dec: Linear::new(BOTTLENECK_DIM, max_len, &mut rng, 0.0),
+            max_slice_samples: max_len,
+            enc_in_dim,
         }
     }
 
     fn total_params(&self) -> usize {
-        self.enc.w.len() + self.enc.b.len() + self.fg_z.w.len() + self.fg_z.b.len()
-            + self.fg_h.w.len() + self.fg_h.b.len() + self.dec.w.len() + self.dec.b.len()
+        self.enc.w.len() + self.enc.b.len() + self.dec.w.len() + self.dec.b.len()
     }
 
     fn positive_weight_counts(&self) -> (usize, usize) {
-        let pos = self.enc.positive_weight_count() + self.fg_z.positive_weight_count()
-            + self.fg_h.positive_weight_count() + self.dec.positive_weight_count();
-        let total = self.enc.w.len() + self.fg_z.w.len() + self.fg_h.w.len() + self.dec.w.len();
+        let pos = self.enc.positive_weight_count() + self.dec.positive_weight_count();
+        let total = self.enc.w.len() + self.dec.w.len();
         (pos, total)
     }
 
-    fn print_summary(&self, horizon: usize) {
+    fn print_summary(&self, horizon: usize, slices: &[SliceSpec]) {
+        let secs: Vec<String> = slices.iter().map(|s| format!("{:.2}", s.duration_sec())).collect();
         println!(
-            "Architektur: ({},{},Z_n[-1,1]) -> dense LeakyReLU + forget-gate(min={:.2}) -> ({},{},Z_n) -> linear dense -> ({},{},Z_n+{}) -> MSE+decorr+balance",
-            GRID_H, GRID_W, FORGET_MIN, BOTTLENECK_H, BOTTLENECK_W, GRID_H, GRID_W, horizon
+            "Architektur: GEMM-FF slices.json([{}]) -> dense_in({}) -> ({},{},Z_n) -> tanh -> linear-out -> mixup+jitter+norm (k={})",
+            secs.join(", "),
+            self.enc_in_dim,
+            BOTTLENECK_H,
+            BOTTLENECK_W,
+            horizon
         );
         println!("Parameter gesamt: {}", self.total_params());
     }
 
-    fn decode_from_latent(&self, h_vec: &[f32]) -> Vec<f32> {
+    fn decode_from_latent(&self, h_vec: &[f32], target_len: usize) -> Vec<f32> {
         let mut h = vec![0.0_f32; BOTTLENECK_DIM];
         for i in 0..BOTTLENECK_DIM {
             let v = h_vec.get(i).copied().unwrap_or(0.0);
             h[i] = if v.is_finite() { v.clamp(-4.0, 4.0) } else { 0.0 };
         }
+        let n = target_len.min(self.max_slice_samples);
         self.dec
             .forward(&h)
             .into_iter()
+            .take(n)
             .map(|v| if v.is_finite() { v.clamp(-1.0, 1.0) } else { 0.0 })
             .collect()
     }
 
-    fn step_cell(&self, z_in: &[f32], h_prev: &[f32]) -> StepCache {
-        let mut enc_out = vec![0.0_f32; BOTTLENECK_DIM];
-        let mut fz = vec![0.0_f32; BOTTLENECK_DIM];
-        let mut fh = vec![0.0_f32; BOTTLENECK_DIM];
-        self.enc.forward_into(z_in, &mut enc_out);
-        self.fg_z.forward_into(z_in, &mut fz);
-        self.fg_h.forward_into(h_prev, &mut fh);
+    fn build_padded_batch(&self, seq: &[Vec<f32>], lengths: &[usize]) -> (Vec<f32>, Vec<f32>, Vec<usize>, usize) {
+        let t_len = seq.len();
+        let max_len = lengths
+            .iter()
+            .copied()
+            .max()
+            .unwrap_or(self.max_slice_samples)
+            .min(self.max_slice_samples)
+            .max(1);
 
-        let mut f_sig = vec![0.0_f32; BOTTLENECK_DIM];
-        let mut f_gate = vec![0.0_f32; BOTTLENECK_DIM];
-        let mut h_pre = vec![0.0_f32; BOTTLENECK_DIM];
-        let mut h_vec = vec![0.0_f32; BOTTLENECK_DIM];
-        for i in 0..BOTTLENECK_DIM {
-            let s = sigmoid_2(fz[i] + fh[i]);
-            let f = FORGET_MIN + FORGET_SPAN * s;
-            f_sig[i] = s;
-            f_gate[i] = f;
-            let pre = enc_out[i] + f * h_prev[i];
-            h_pre[i] = pre;
-            h_vec[i] = leaky_relu(pre);
+        let mut z_mat = vec![0.0_f32; t_len * self.enc_in_dim];
+        let mut target_mat = vec![0.0_f32; t_len * max_len];
+        let mut norm_lengths = Vec::with_capacity(t_len);
+
+        for t in 0..t_len {
+            let raw_len = lengths.get(t).copied().unwrap_or(self.max_slice_samples).min(max_len);
+            norm_lengths.push(raw_len);
+            let z_src = &seq[t];
+            let copy_z = z_src.len().min(self.enc_in_dim);
+            z_mat[t * self.enc_in_dim..t * self.enc_in_dim + copy_z].copy_from_slice(&z_src[..copy_z]);
+            let copy_t = raw_len.min(z_src.len());
+            target_mat[t * max_len..t * max_len + copy_t].copy_from_slice(&z_src[..copy_t]);
         }
 
-        let pred = self.dec.forward(&h_vec);
-        StepCache { z_in: z_in.to_vec(), h_prev: h_prev.to_vec(), f_sig, f_gate, h_pre, h_vec, pred }
+        (z_mat, target_mat, norm_lengths, max_len)
     }
 
-    fn forward_sequence(&self, seq: &[Vec<f32>]) -> Vec<StepCache> {
-        let mut caches = Vec::with_capacity(seq.len());
-        let mut h_prev = vec![0.0_f32; BOTTLENECK_DIM];
-        for z in seq {
-            let c = self.step_cell(z, &h_prev);
-            h_prev.copy_from_slice(&c.h_vec);
-            caches.push(c);
+    fn forward_gemm_batch(
+        &self,
+        seq: &[Vec<f32>],
+        lengths: &[usize],
+        jitter_std: f32,
+        seed: u32,
+    ) -> GemmBatchCache {
+        let t_len = seq.len();
+        let (z_mat, target_mat, norm_lengths, max_len) = self.build_padded_batch(seq, lengths);
+        if t_len == 0 {
+            return GemmBatchCache {
+                t_len: 0,
+                max_len: 0,
+                lengths: Vec::new(),
+                z_mat,
+                target_mat,
+                h_pre: Vec::new(),
+                h_vec: Vec::new(),
+                h_dec: Vec::new(),
+                pred: Vec::new(),
+            };
         }
-        caches
-    }
 
-    fn rollout_autoregressive(&self, z0: &[f32], steps: usize) -> Vec<f32> {
-        let mut cur_z = z0.to_vec();
-        let mut h_prev = vec![0.0_f32; BOTTLENECK_DIM];
-        let mut out_m11 = Vec::with_capacity(steps * TILE_DIM);
-        for _ in 0..steps {
-            let c = self.step_cell(&cur_z, &h_prev);
-            cur_z.clear();
-            for &v in &c.pred {
-                cur_z.push(if v.is_finite() { v.clamp(-1.0, 1.0) } else { 0.0 });
+        let h_pre = self.enc.forward_batch(&z_mat, t_len);
+        let h_vec: Vec<f32> = h_pre.iter().map(|&v| tanh_act(v)).collect();
+        let mut h_dec = h_vec.clone();
+        if jitter_std > 0.0 {
+            let mut rng = seed;
+            for v in &mut h_dec {
+                let u1 = xorshift32(&mut rng).max(1e-6);
+                let u2 = xorshift32(&mut rng);
+                let n01 = (-2.0 * u1.ln()).sqrt() * (2.0 * PI * u2).cos();
+                *v += n01 * jitter_std;
             }
-            out_m11.extend_from_slice(&cur_z);
-            h_prev.copy_from_slice(&c.h_vec);
+        }
+
+        let mut pred = vec![0.0_f32; t_len * max_len];
+        for t in 0..t_len {
+            pred[t * max_len..(t + 1) * max_len].copy_from_slice(&self.dec.b[..max_len]);
+        }
+        let dec_w_sub: Vec<f32> = (0..max_len)
+            .flat_map(|o| self.dec.w[o * BOTTLENECK_DIM..(o + 1) * BOTTLENECK_DIM].iter().copied())
+            .collect();
+        gemm_nt_acc(t_len, max_len, BOTTLENECK_DIM, &h_dec, &dec_w_sub, &mut pred);
+
+        GemmBatchCache {
+            t_len,
+            max_len,
+            lengths: norm_lengths,
+            z_mat,
+            target_mat,
+            h_pre,
+            h_vec,
+            h_dec,
+            pred,
+        }
+    }
+
+    fn h_vecs_from_cache(cache: &GemmBatchCache) -> Vec<Vec<f32>> {
+        (0..cache.t_len)
+            .map(|t| cache.h_vec[t * BOTTLENECK_DIM..(t + 1) * BOTTLENECK_DIM].to_vec())
+            .collect()
+    }
+
+    fn slices_from_cache(cache: &GemmBatchCache) -> Vec<Vec<f32>> {
+        (0..cache.t_len)
+            .map(|t| {
+                let len = cache.lengths[t];
+                let row = &cache.pred[t * cache.max_len..t * cache.max_len + len];
+                row.iter()
+                    .map(|&v| if v.is_finite() { v.clamp(-1.0, 1.0) } else { 0.0 })
+                    .collect()
+            })
+            .collect()
+    }
+
+    fn rollout_autoregressive(&self, z0: &[f32], lengths: &[usize]) -> Vec<f32> {
+        let mut cur_z = z0.to_vec();
+        let mut out_m11 = Vec::new();
+        for &len in lengths {
+            let c = self.forward_gemm_batch(&[cur_z], &[len], 0.0, 0);
+            let n = len.min(self.max_slice_samples);
+            let mut next_z = vec![0.0_f32; self.enc_in_dim];
+            for i in 0..n {
+                let raw = c.pred.get(i).copied().unwrap_or(0.0);
+                let v = if raw.is_finite() { raw.clamp(-1.0, 1.0) } else { 0.0 };
+                out_m11.push(v);
+                next_z[i] = v;
+            }
+            next_z[self.max_slice_samples] = len_feature_from_samples(n.max(1));
+            cur_z = next_z;
         }
         out_m11
     }
 
-    fn rollout_latent_morph_sharp(&self, caches: &[StepCache], order: &[usize], substeps: usize) -> Vec<f32> {
-        if caches.is_empty() || order.is_empty() {
+    fn rollout_latent_morph_sharp(
+        &self,
+        h_vecs: &[Vec<f32>],
+        lengths: &[usize],
+        order: &[usize],
+        substeps: usize,
+    ) -> Vec<f32> {
+        if h_vecs.is_empty() || order.is_empty() {
             return Vec::new();
         }
-        let n_frames = caches.len();
+        let n_frames = h_vecs.len();
         let sub = substeps.max(1);
-        let mut out_m11 = Vec::with_capacity(order.len() * sub * TILE_DIM);
+        let mut out_m11 = Vec::new();
         let mut h_morph = vec![0.0_f32; BOTTLENECK_DIM];
         for k in 0..order.len() {
-            let ha = &caches[order[k] % n_frames].h_vec;
-            let hb = &caches[order[(k + 1) % order.len()] % n_frames].h_vec;
+            let ia = order[k] % n_frames;
+            let ib = order[(k + 1) % order.len()] % n_frames;
+            let ha = &h_vecs[ia];
+            let hb = &h_vecs[ib];
+            let target_len = lengths.get(ib).copied().unwrap_or(TARGET_SAMPLE_RATE).min(self.max_slice_samples);
             for s in 0..sub {
                 let alpha = smoothstep(s as f32 / sub as f32);
                 for j in 0..BOTTLENECK_DIM {
                     h_morph[j] = (1.0 - alpha) * ha[j] + alpha * hb[j];
                 }
-                for &v in &self.dec.forward(&h_morph) {
-                    out_m11.push(if v.is_finite() { v.clamp(-1.0, 1.0) } else { 0.0 });
-                }
+                let pred = self.decode_from_latent(&h_morph, target_len);
+                out_m11.extend_from_slice(&pred);
             }
         }
         out_m11
@@ -838,6 +1384,7 @@ impl Net {
     fn rollout_latent_neighbor_walk(
         &self,
         seq: &[Vec<f32>],
+        lengths: &[usize],
         h_vecs: &[Vec<f32>],
         steps: usize,
         rank: usize,
@@ -855,27 +1402,38 @@ impl Net {
         let mix = feedback_mix.clamp(0.0, 1.0);
         let mut cur_idx = 0usize;
         let mut cur_z = seq[0].clone();
-        let mut h_prev = vec![0.0_f32; BOTTLENECK_DIM];
         let mut cooldown = vec![0.0_f32; n];
         cooldown[0] = 1.0;
 
-        let mut out_m11 = Vec::with_capacity(steps * TILE_DIM);
+        let mut out_m11 = Vec::new();
         let mut route = Vec::with_capacity(steps + 1);
         route.push(cur_idx);
 
         for _ in 0..steps {
-            let c = self.step_cell(&cur_z, &h_prev);
-            let next_idx = find_alt_neighbor_idx(h_slice, cur_idx, &c.h_vec, rank, skip_natural_next, &cooldown, cooldown_penalty);
+            let c = self.forward_gemm_batch(&[cur_z], &[lengths.get(cur_idx).copied().unwrap_or(TARGET_SAMPLE_RATE)], 0.0, 0);
+            let query_h = &c.h_vec[..BOTTLENECK_DIM];
+            let next_idx = find_alt_neighbor_idx(
+                h_slice,
+                cur_idx,
+                query_h,
+                rank,
+                skip_natural_next,
+                &cooldown,
+                cooldown_penalty,
+            );
             let chosen_h = &h_slice[next_idx];
-            let pred = self.dec.forward(chosen_h);
-
+            let target_len = lengths.get(next_idx).copied().unwrap_or(TARGET_SAMPLE_RATE).min(self.max_slice_samples);
+            let pred = self.decode_from_latent(chosen_h, target_len);
             let target_z = &seq[next_idx];
-            for i in 0..TILE_DIM {
-                let clamped = if pred[i].is_finite() { pred[i].clamp(-1.0, 1.0) } else { 0.0 };
+
+            let mut next_z = vec![0.0_f32; self.enc_in_dim];
+            for i in 0..target_len {
+                let clamped = pred[i];
                 out_m11.push(clamped);
-                cur_z[i] = ((1.0 - mix) * target_z[i] + mix * clamped).clamp(-1.0, 1.0);
+                next_z[i] = ((1.0 - mix) * target_z[i] + mix * clamped).clamp(-1.0, 1.0);
             }
-            h_prev.copy_from_slice(chosen_h);
+            next_z[self.max_slice_samples] = len_feature_from_samples(target_len.max(1));
+            cur_z = next_z;
             cur_idx = next_idx;
             route.push(cur_idx);
 
@@ -889,156 +1447,273 @@ impl Net {
         (out_m11, route)
     }
 
-    fn rollout_all_starts_concat(&self, seq: &[Vec<f32>], steps_per_start: usize) -> Vec<f32> {
-        let mut out = Vec::with_capacity(seq.len() * steps_per_start * TILE_DIM);
+    fn rollout_all_starts_concat(&self, seq: &[Vec<f32>], lengths: &[usize]) -> Vec<f32> {
+        let mut out = Vec::new();
         for z0 in seq {
-            out.extend_from_slice(&self.rollout_autoregressive(z0, steps_per_start));
+            out.extend_from_slice(&self.rollout_autoregressive(z0, lengths));
         }
         out
     }
 
-    fn compute_anti_collapse_dh(&self, caches: &[StepCache]) -> (Vec<Vec<f32>>, f32) {
-        let t_len = caches.len();
-        let mut dh_extra = vec![vec![0.0_f32; BOTTLENECK_DIM]; t_len];
+    fn compute_anti_collapse_dh(&self, cache: &GemmBatchCache) -> (Vec<f32>, f32) {
+        let t_len = cache.t_len;
+        let mut dh_extra = vec![0.0_f32; t_len * BOTTLENECK_DIM];
         if t_len <= 1 {
             return (dh_extra, 0.0);
-        }
-        let eps = 1e-6_f32;
-        let mut cos_sq_sum = 0.0_f32;
-        let pairs = (t_len - 1) as f32;
-        for t in 1..t_len {
-            let (a, b) = (&caches[t - 1].h_vec, &caches[t].h_vec);
-            let (mut dot, mut na_sq, mut nb_sq) = (0.0_f32, 0.0_f32, 0.0_f32);
-            for j in 0..BOTTLENECK_DIM {
-                dot += a[j] * b[j];
-                na_sq += a[j] * a[j];
-                nb_sq += b[j] * b[j];
-            }
-            let (na, nb) = ((na_sq + eps).sqrt(), (nb_sq + eps).sqrt());
-            let cos = (dot / (na * nb)).clamp(-1.0, 1.0);
-            cos_sq_sum += cos * cos;
-
-            let scale = 2.0 * cos * DECORR_WEIGHT / pairs;
-            let inv_na_nb = 1.0 / (na * nb);
-            let dot_over_na3 = dot / (na_sq * na + eps);
-            let dot_over_nb3 = dot / (nb_sq * nb + eps);
-            for j in 0..BOTTLENECK_DIM {
-                dh_extra[t - 1][j] += scale * (b[j] * inv_na_nb - a[j] * dot_over_na3);
-                dh_extra[t][j] += scale * (a[j] * inv_na_nb - b[j] * dot_over_nb3);
-            }
         }
 
         let t_f = t_len as f32;
         let energy_j: Vec<f32> = (0..BOTTLENECK_DIM)
-            .map(|j| caches.iter().map(|c| c.h_vec[j] * c.h_vec[j]).sum::<f32>() / t_f)
+            .map(|j| {
+                (0..t_len)
+                    .map(|t| {
+                        let v = cache.h_vec[t * BOTTLENECK_DIM + j];
+                        v * v
+                    })
+                    .sum::<f32>()
+                    / t_f
+            })
             .collect();
         let mean_energy = energy_j.iter().sum::<f32>() / BOTTLENECK_DIM as f32;
         let bal_scale = 2.0 * ENERGY_BALANCE_WEIGHT / (t_f * BOTTLENECK_DIM as f32);
         for j in 0..BOTTLENECK_DIM {
             let diff_e = energy_j[j] - mean_energy;
             for t in 0..t_len {
-                dh_extra[t][j] += bal_scale * diff_e * caches[t].h_vec[j];
+                dh_extra[t * BOTTLENECK_DIM + j] += bal_scale * diff_e * cache.h_vec[t * BOTTLENECK_DIM + j];
             }
         }
 
+        let target_sq = TARGET_LATENT_NORM * TARGET_LATENT_NORM;
         let norm_scale = 2.0 * LATENT_NORM_WEIGHT / (t_f * BOTTLENECK_DIM as f32);
         for t in 0..t_len {
+            let row = &cache.h_vec[t * BOTTLENECK_DIM..(t + 1) * BOTTLENECK_DIM];
+            let n_sq: f32 = row.iter().map(|v| v * v).sum();
+            let diff_n = n_sq - target_sq;
+            let out_row = &mut dh_extra[t * BOTTLENECK_DIM..(t + 1) * BOTTLENECK_DIM];
             for j in 0..BOTTLENECK_DIM {
-                dh_extra[t][j] += norm_scale * caches[t].h_vec[j];
+                out_row[j] += norm_scale * diff_n * row[j];
             }
         }
-        (dh_extra, cos_sq_sum / pairs)
+
+        let mut cos_sq_sum = 0.0_f32;
+        let mut pairs = 0usize;
+        for i in 0..t_len {
+            let hi = &cache.h_vec[i * BOTTLENECK_DIM..(i + 1) * BOTTLENECK_DIM];
+            for j in (i + 1)..t_len {
+                let hj = &cache.h_vec[j * BOTTLENECK_DIM..(j + 1) * BOTTLENECK_DIM];
+                let cs = cosine_similarity(hi, hj);
+                cos_sq_sum += cs * cs;
+                pairs += 1;
+            }
+        }
+        let mean_cos_sq = if pairs > 0 { cos_sq_sum / pairs as f32 } else { 0.0 };
+        (dh_extra, mean_cos_sq)
     }
 
-    fn train_mse(&self, seq: &[Vec<f32>], caches: &[StepCache], horizon: usize) -> (f32, f32, Grads) {
-        let t_len = seq.len();
-        let mut grads = Grads::new(self);
-        let mut mse_sum = 0.0_f64;
-        let mut count = 0usize;
-        let scale = 2.0_f32 / TILE_DIM as f32;
-        let (dh_extra, mean_cos_sq) = self.compute_anti_collapse_dh(caches);
-        let mut d_h_carry = vec![0.0_f32; BOTTLENECK_DIM];
-        let mut d_h = vec![0.0_f32; BOTTLENECK_DIM];
-        let mut d_h_prev = vec![0.0_f32; BOTTLENECK_DIM];
-
-        for t in (0..t_len).rev() {
-            let c = &caches[t];
-            for j in 0..BOTTLENECK_DIM {
-                d_h[j] = d_h_carry[j] + dh_extra[t][j];
-            }
-            if t + horizon < t_len {
-                let target = &seq[t + horizon];
-                for o in 0..TILE_DIM {
-                    let diff = c.pred[o] - target[o];
-                    mse_sum += (diff * diff) as f64;
-                    let go = diff * scale;
-                    grads.d_dec_b[o] += go;
-                    let row = &self.dec.w[o * BOTTLENECK_DIM..(o + 1) * BOTTLENECK_DIM];
-                    let grow = &mut grads.d_dec_w[o * BOTTLENECK_DIM..(o + 1) * BOTTLENECK_DIM];
-                    for j in 0..BOTTLENECK_DIM {
-                        grow[j] += go * c.h_vec[j];
-                        d_h[j] += go * row[j];
-                    }
-                }
-                count += 1;
-            }
-            d_h_prev.fill(0.0);
-            for o in 0..BOTTLENECK_DIM {
-                let d_pre = d_h[o] * leaky_relu_deriv(c.h_pre[o]);
-                grads.d_enc_b[o] += d_pre;
-                let grow = &mut grads.d_enc_w[o * TILE_DIM..(o + 1) * TILE_DIM];
-                for i in 0..TILE_DIM {
-                    grow[i] += d_pre * c.z_in[i];
-                }
-                d_h_prev[o] += d_pre * c.f_gate[o];
-                let s = c.f_sig[o];
-                let d_f_pre = (d_pre * c.h_prev[o]) * FORGET_SPAN * s * (1.0 - s) * LN_2;
-                grads.d_fg_z_b[o] += d_f_pre;
-                let gz_row = &mut grads.d_fg_z_w[o * TILE_DIM..(o + 1) * TILE_DIM];
-                for i in 0..TILE_DIM {
-                    gz_row[i] += d_f_pre * c.z_in[i];
-                }
-                grads.d_fg_h_b[o] += d_f_pre;
-                let gh_row = &self.fg_h.w[o * BOTTLENECK_DIM..(o + 1) * BOTTLENECK_DIM];
-                let ggh_row = &mut grads.d_fg_h_w[o * BOTTLENECK_DIM..(o + 1) * BOTTLENECK_DIM];
-                for j in 0..BOTTLENECK_DIM {
-                    ggh_row[j] += d_f_pre * c.h_prev[j];
-                    d_h_prev[j] += d_f_pre * gh_row[j];
-                }
-            }
-            d_h_carry.copy_from_slice(&d_h_prev);
+    fn train_mixup_decoder(
+        &self,
+        cache: &GemmBatchCache,
+        grads: &mut Grads,
+        rng: &mut u32,
+        mixup_weight: f32,
+    ) {
+        let t_len = cache.t_len;
+        if t_len < 2 || mixup_weight <= 0.0 {
+            return;
         }
-        grads.clip_and_scale(if count > 0 { 1.0 / count as f32 } else { 1.0 });
-        let mse = if count > 0 { (mse_sum / (count * TILE_DIM) as f64) as f32 } else { 0.0 };
-        (mse, mean_cos_sq, grads)
+        let a = (xorshift32(rng) * t_len as f32) as usize % t_len;
+        let mut b = (xorshift32(rng) * (t_len - 1) as f32) as usize % (t_len - 1);
+        if b >= a {
+            b += 1;
+        }
+        let lam = xorshift32(rng).clamp(0.15, 0.85);
+
+        let ha = &cache.h_vec[a * BOTTLENECK_DIM..(a + 1) * BOTTLENECK_DIM];
+        let hb = &cache.h_vec[b * BOTTLENECK_DIM..(b + 1) * BOTTLENECK_DIM];
+        let mut h_mix = vec![0.0_f32; BOTTLENECK_DIM];
+        for j in 0..BOTTLENECK_DIM {
+            h_mix[j] = (1.0 - lam) * ha[j] + lam * hb[j];
+        }
+
+        let win_len = cache.lengths[a].min(cache.lengths[b]).max(1);
+        let dec_out = self.dec.forward(&h_mix);
+        let scale = (2.0_f32 / win_len as f32) * mixup_weight;
+
+        let ta = &cache.target_mat[a * cache.max_len..a * cache.max_len + win_len];
+        let tb = &cache.target_mat[b * cache.max_len..b * cache.max_len + win_len];
+
+        for o in 0..win_len {
+            let target_mix = (1.0 - lam) * ta[o] + lam * tb[o];
+            let diff = dec_out[o] - target_mix;
+            let d_out = diff * scale;
+            grads.d_dec_b[o] += d_out;
+            let grow = &mut grads.d_dec_w[o * BOTTLENECK_DIM..(o + 1) * BOTTLENECK_DIM];
+            for j in 0..BOTTLENECK_DIM {
+                grow[j] += d_out * h_mix[j];
+            }
+        }
+    }
+
+    fn backward_gemm_parallel(&self, cache: &GemmBatchCache) -> (f32, f32, Grads) {
+        let t_len = cache.t_len;
+        let max_len = cache.max_len;
+        let mut total_grads = Grads::new(self);
+        if t_len == 0 || max_len == 0 {
+            return (0.0, 0.0, total_grads);
+        }
+
+        let (dh_extra, mean_cos_sq) = self.compute_anti_collapse_dh(cache);
+
+        let mut d_dec_out = vec![0.0_f32; t_len * max_len];
+        let mut mse_sum = 0.0_f64;
+        let mut sample_count = 0usize;
+        for t in 0..t_len {
+            let win_len = cache.lengths[t].max(1);
+            let scale = 2.0_f32 / win_len as f32;
+            let row_off = t * max_len;
+            for o in 0..win_len {
+                let pred_o = cache.pred[row_off + o];
+                let tgt_o = cache.target_mat[row_off + o];
+                let diff = pred_o - tgt_o;
+                mse_sum += (diff * diff) as f64;
+                d_dec_out[row_off + o] = diff * scale;
+            }
+            sample_count += win_len;
+        }
+
+        let dec_w_sub: Vec<f32> = (0..max_len)
+            .flat_map(|o| self.dec.w[o * BOTTLENECK_DIM..(o + 1) * BOTTLENECK_DIM].iter().copied())
+            .collect();
+        let mut d_h = dh_extra;
+        gemm_nn_acc(t_len, BOTTLENECK_DIM, max_len, &d_dec_out, &dec_w_sub, &mut d_h);
+
+        let mut d_h_pre = vec![0.0_f32; t_len * BOTTLENECK_DIM];
+        for i in 0..d_h.len() {
+            let g = d_h[i] * tanh_deriv(cache.h_vec[i]);
+            d_h_pre[i] = g;
+            total_grads.d_enc_b[i % BOTTLENECK_DIM] += g;
+        }
+        for t in 0..t_len {
+            let row = &d_dec_out[t * max_len..t * max_len + max_len];
+            for o in 0..max_len {
+                total_grads.d_dec_b[o] += row[o];
+            }
+        }
+
+        let workers = thread::available_parallelism().map(|n| n.get()).unwrap_or(1).max(1);
+        let out_chunk = (max_len + workers - 1) / workers;
+        let enc_in_dim = self.enc_in_dim;
+
+        thread::scope(|s| {
+            let mut dec_handles = Vec::new();
+            for (o0, d_dec_chunk) in total_grads.d_dec_w[..max_len * BOTTLENECK_DIM]
+                .chunks_mut(out_chunk * BOTTLENECK_DIM)
+                .enumerate()
+                .map(|(ci, sl)| (ci * out_chunk, sl))
+            {
+                let rows = d_dec_chunk.len() / BOTTLENECK_DIM;
+                let d_dec_sub = &d_dec_out;
+                let h_dec_ref = &cache.h_dec;
+                dec_handles.push(s.spawn(move || {
+                    let mut sub_d_dec_t = vec![0.0_f32; rows * t_len];
+                    for t in 0..t_len {
+                        for r in 0..rows {
+                            sub_d_dec_t[r * t_len + t] = d_dec_sub[t * max_len + (o0 + r)];
+                        }
+                    }
+                    gemm_nn_acc(rows, BOTTLENECK_DIM, t_len, &sub_d_dec_t, h_dec_ref, d_dec_chunk);
+                }));
+            }
+
+            let mut enc_handles = Vec::new();
+            let enc_chunk = (BOTTLENECK_DIM + workers - 1) / workers;
+            for (b0, d_enc_chunk) in total_grads.d_enc_w
+                .chunks_mut(enc_chunk * enc_in_dim)
+                .enumerate()
+                .map(|(ci, sl)| (ci * enc_chunk, sl))
+            {
+                let rows = d_enc_chunk.len() / enc_in_dim;
+                let d_hp_ref = &d_h_pre;
+                let z_ref = &cache.z_mat;
+                enc_handles.push(s.spawn(move || {
+                    let mut sub_dh_t = vec![0.0_f32; rows * t_len];
+                    for t in 0..t_len {
+                        for r in 0..rows {
+                            sub_dh_t[r * t_len + t] = d_hp_ref[t * BOTTLENECK_DIM + (b0 + r)];
+                        }
+                    }
+                    gemm_nn_acc(rows, enc_in_dim, t_len, &sub_dh_t, z_ref, d_enc_chunk);
+                }));
+            }
+
+            for h in dec_handles {
+                h.join().expect("GEMM d_dec_w Thread Panik");
+            }
+            for h in enc_handles {
+                h.join().expect("GEMM d_enc_w Thread Panik");
+            }
+        });
+
+        let _ = (gemm_tn_acc, &cache.h_pre);
+        total_grads.scale(1.0 / t_len as f32);
+        let mse = if sample_count > 0 { (mse_sum / sample_count as f64) as f32 } else { 0.0 };
+        (mse, mean_cos_sq, total_grads)
     }
 
     fn apply_adam(&mut self, g: &Grads, adam: &mut AdamState, lr: f32) {
         adam.enc_w.step(&mut self.enc.w, &g.d_enc_w, lr);
         adam.enc_b.step(&mut self.enc.b, &g.d_enc_b, lr);
-        adam.fg_z_w.step(&mut self.fg_z.w, &g.d_fg_z_w, lr);
-        adam.fg_z_b.step(&mut self.fg_z.b, &g.d_fg_z_b, lr);
-        adam.fg_h_w.step(&mut self.fg_h.w, &g.d_fg_h_w, lr);
-        adam.fg_h_b.step(&mut self.fg_h.b, &g.d_fg_h_b, lr);
         adam.dec_w.step(&mut self.dec.w, &g.d_dec_w, lr);
         adam.dec_b.step(&mut self.dec.b, &g.d_dec_b, lr);
     }
 }
 
-fn print_epoch_stats(ep: usize, mse: f32, lr: f32, mean_cos_sq: f32, caches: &[StepCache], net: &Net) {
-    let t_len = caches.len().max(1) as f64;
-    let h_avg = caches.iter().map(|c| c.h_vec.iter().map(|&v| v as f64).sum::<f64>() / BOTTLENECK_DIM as f64).sum::<f64>() / t_len;
-    let f_avg = caches.iter().map(|c| c.f_gate.iter().map(|&v| v as f64).sum::<f64>() / BOTTLENECK_DIM as f64).sum::<f64>() / t_len;
+fn mean_latent_norm(h_vecs: &[Vec<f32>]) -> f32 {
+    if h_vecs.is_empty() {
+        return 0.0;
+    }
+    let sum: f64 = h_vecs
+        .iter()
+        .map(|h| h.iter().map(|&v| (v as f64) * (v as f64)).sum::<f64>().sqrt())
+        .sum();
+    (sum / h_vecs.len() as f64) as f32
+}
+
+fn print_epoch_stats(ep: usize, mse: f32, lr: f32, mean_cos_sq: f32, h_vecs: &[Vec<f32>], net: &Net) {
+    let t_len = h_vecs.len().max(1) as f64;
+    let h_avg = h_vecs
+        .iter()
+        .map(|h| h.iter().map(|&v| v as f64).sum::<f64>() / BOTTLENECK_DIM as f64)
+        .sum::<f64>()
+        / t_len;
+    let h_norm = mean_latent_norm(h_vecs);
     let (pos_w, total_w) = net.positive_weight_counts();
     println!(
-        "epoch {:>4} | mse {:.2e} | lr {:.2e} | cos2={:.3} | h={:.3} | f={:.3} | pos_w={}/{}",
-        ep + 1, mse, lr, mean_cos_sq, h_avg as f32, f_avg as f32, pos_w, total_w
+        "epoch {:>4} | mse {:.2e} | lr {:.2e} | cos2={:.3} | h={:.3} | h_norm={:.3} | pos_w={}/{}",
+        ep + 1,
+        mse,
+        lr,
+        mean_cos_sq,
+        h_avg as f32,
+        h_norm,
+        pos_w,
+        total_w
     );
 }
 
 fn find_html_path() -> PathBuf {
-    let manifest_html = Path::new(env!("CARGO_MANIFEST_DIR")).join("neuroloop.html");
-    if manifest_html.exists() { manifest_html } else { PathBuf::from("neuroloop.html") }
+    let manifest_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
+    for name in ["neuroflow.html", "neuroloop.html"] {
+        let p = manifest_dir.join(name);
+        if p.exists() {
+            return p;
+        }
+        let local = PathBuf::from(name);
+        if local.exists() {
+            return local;
+        }
+    }
+    PathBuf::from("neuroflow.html")
 }
 
 fn json_usize_array(vals: &[usize]) -> String {
@@ -1047,7 +1722,10 @@ fn json_usize_array(vals: &[usize]) -> String {
 }
 
 fn json_f32_array(vals: &[f32]) -> String {
-    let inner: Vec<String> = vals.iter().map(|v| if v.is_finite() { format!("{:.6}", v) } else { "0.0".to_string() }).collect();
+    let inner: Vec<String> = vals
+        .iter()
+        .map(|v| if v.is_finite() { format!("{:.6}", v) } else { "0.0".to_string() })
+        .collect();
     format!("[{}]", inner.join(","))
 }
 
@@ -1061,8 +1739,8 @@ fn extract_json_f32(body: &str, key: &str, default: f32) -> f32 {
     let Some(pos) = body.find(&pat) else { return default; };
     let rest = &body[pos + pat.len()..];
     let Some(colon) = rest.find(':') else { return default; };
-    let num_str: String = rest[colon + 1..]
-        .trim_start()
+    let normalized = rest[colon + 1..].trim_start().replace(',', ".");
+    let num_str: String = normalized
         .chars()
         .take_while(|c| c.is_ascii_digit() || *c == '.' || *c == '-')
         .collect();
@@ -1125,19 +1803,37 @@ fn extract_json_path_pairs(body: &str, key: &str) -> Vec<[f32; 2]> {
 fn build_state_json(st: &ServerState) -> String {
     let audio_json: Vec<String> = ALLOWED_AUDIO_FILES.iter().map(|f| format!("\"{}\"", f)).collect();
     format!(
-        "{{\"mse\":{:.6e},\"cos2\":{:.4},\"f_gate\":{:.4},\"slices\":{},\"tile_dim\":{},\"sample_rate\":{},\"wave_grid\":[{},{}],\"peaks\":{},\"wave_previews\":{},\"h_vecs\":{},\"routes\":{{\"fb25\":{},\"nofb\":{},\"fb70\":{},\"custom\":{}}},\"custom\":{{\"feedback_mix\":{:.3},\"rank\":{}}},\"audio\":[{}]}}",
-        st.mse, st.cos2, st.f_gate, st.net_slices.len(), TILE_DIM, EXPORT_SAMPLE_RATE, WAVE_GRID_W, WAVE_GRID_H,
-        json_f32_array(&st.peaks), st.wave_previews_json, st.h_vecs_json,
-        json_usize_array(&st.route_fb25), json_usize_array(&st.route_nofb),
-        json_usize_array(&st.route_fb70), json_usize_array(&st.route_custom),
-        st.custom_mix, st.custom_rank, audio_json.join(","),
+        "{{\"mode\":\"gemm-feedforward-tanh-linear-out\",\"mse\":{:.6e},\"cos2\":{:.4},\"f_gate\":0.0,\"latent_norm\":{:.4},\"slices\":{},\"slice_lengths\":{},\"slice_starts_sec\":{},\"slice_starts\":{},\"tile_dim\":{},\"sample_rate\":{},\"wave_grid\":[{},{}],\"peaks\":{},\"wave_previews\":{},\"h_vecs\":{},\"routes\":{{\"fb25\":{},\"nofb\":{},\"fb70\":{},\"custom\":{}}},\"custom\":{{\"feedback_mix\":{:.3},\"rank\":{}}},\"audio\":[{}]}}",
+        st.mse,
+        st.cos2,
+        st.latent_norm,
+        st.net_slices.len(),
+        json_usize_array(&st.lengths),
+        json_f32_array(&st.slice_starts_sec),
+        json_usize_array(&st.slice_starts_samples),
+        st.max_slice_samples,
+        EXPORT_SAMPLE_RATE,
+        WAVE_GRID_W,
+        WAVE_GRID_H,
+        json_f32_array(&st.peaks),
+        st.wave_previews_json,
+        st.h_vecs_json,
+        json_usize_array(&st.route_fb25),
+        json_usize_array(&st.route_nofb),
+        json_usize_array(&st.route_fb70),
+        json_usize_array(&st.route_custom),
+        st.custom_mix,
+        st.custom_rank,
+        audio_json.join(","),
     )
 }
 
 fn write_http_response(stream: &mut TcpStream, status: &str, content_type: &str, body: &[u8]) {
     let header = format!(
         "HTTP/1.1 {}\r\nContent-Type: {}\r\nContent-Length: {}\r\nCache-Control: no-store\r\nAccess-Control-Allow-Origin: *\r\nConnection: close\r\n\r\n",
-        status, content_type, body.len()
+        status,
+        content_type,
+        body.len()
     );
     let _ = stream.write_all(header.as_bytes());
     let _ = stream.write_all(body);
@@ -1180,10 +1876,22 @@ fn handle_client(mut stream: TcpStream, state_arc: Arc<Mutex<ServerState>>) {
     let path = parts.next().unwrap_or("/").split('?').next().unwrap_or("/");
 
     match (method, path) {
-        ("GET", "/") | ("GET", "/index.html") | ("GET", "/neuroloop.html") => {
+        ("GET", "/") | ("GET", "/index.html") | ("GET", "/neuroflow.html") | ("GET", "/neuroloop.html") => {
             match fs::read(find_html_path()) {
                 Ok(html) => write_http_response(&mut stream, "200 OK", "text/html; charset=utf-8", &html),
-                Err(_) => write_http_response(&mut stream, "404 Not Found", "text/plain; charset=utf-8", b"neuroloop.html nicht gefunden."),
+                Err(_) => write_http_response(
+                    &mut stream,
+                    "404 Not Found",
+                    "text/plain; charset=utf-8",
+                    b"neuroflow.html nicht gefunden.",
+                ),
+            }
+        }
+        ("GET", "/api/song") => {
+            let song = { state_arc.lock().unwrap().song.clone() };
+            match encode_wav_mono_pcm16_bytes(TARGET_SAMPLE_RATE, &song) {
+                Ok(bytes) => write_http_response(&mut stream, "200 OK", "audio/wav", &bytes),
+                Err(_) => write_http_response(&mut stream, "500 Internal Server Error", "text/plain", b"Song WAV encode failed"),
             }
         }
         ("GET", "/api/state") => {
@@ -1191,13 +1899,22 @@ fn handle_client(mut stream: TcpStream, state_arc: Arc<Mutex<ServerState>>) {
             write_http_response(&mut stream, "200 OK", "application/json; charset=utf-8", json.as_bytes());
         }
         ("GET", "/api/slices") => {
-            let (count, tile_dim) = {
+            let (count, lengths, starts_sec, starts_samples) = {
                 let st = state_arc.lock().unwrap();
-                (st.net_slices.len(), TILE_DIM)
+                (
+                    st.net_slices.len(),
+                    st.lengths.clone(),
+                    st.slice_starts_sec.clone(),
+                    st.slice_starts_samples.clone(),
+                )
             };
             let json = format!(
-                "{{\"count\":{},\"sample_rate\":{},\"tile_dim\":{}}}",
-                count, EXPORT_SAMPLE_RATE, tile_dim
+                "{{\"count\":{},\"sample_rate\":{},\"lengths\":{},\"starts_sec\":{},\"starts\":{}}}",
+                count,
+                EXPORT_SAMPLE_RATE,
+                json_usize_array(&lengths),
+                json_f32_array(&starts_sec),
+                json_usize_array(&starts_samples)
             );
             write_http_response(&mut stream, "200 OK", "application/json; charset=utf-8", json.as_bytes());
         }
@@ -1227,6 +1944,9 @@ fn handle_client(mut stream: TcpStream, state_arc: Arc<Mutex<ServerState>>) {
             let template_slice = extract_json_opt_usize(&body_str, "template_slice");
             let drawn_wave = extract_json_f32_array(&body_str, "drawn_wave");
 
+            let raw_target_samples = extract_json_usize(&body_str, "target_samples", 0);
+            let duration_sec = extract_json_f32(&body_str, "duration_sec", 0.0);
+
             if latent_coords.is_empty() {
                 write_http_response(
                     &mut stream,
@@ -1239,6 +1959,17 @@ fn handle_client(mut stream: TcpStream, state_arc: Arc<Mutex<ServerState>>) {
 
             let (json, status) = {
                 let mut st = state_arc.lock().unwrap();
+                let max_cap = st.max_slice_samples.max(1024);
+                let target_len = if raw_target_samples > 0 {
+                    raw_target_samples.clamp(1024, max_cap)
+                } else if duration_sec.is_finite() && duration_sec > 0.0 {
+                    (duration_sec * TARGET_SAMPLE_RATE as f32)
+                        .round()
+                        .clamp(1024.0, max_cap as f32) as usize
+                } else {
+                    TARGET_SAMPLE_RATE.min(max_cap)
+                };
+
                 let mut h_vec = vec![0.0_f32; BOTTLENECK_DIM];
                 for (i, slot) in h_vec.iter_mut().enumerate() {
                     let v = latent_coords.get(i).copied().unwrap_or(0.0);
@@ -1254,11 +1985,12 @@ fn handle_client(mut stream: TcpStream, state_arc: Arc<Mutex<ServerState>>) {
                     }
                 }
 
-                let mut decoded = st.net.decode_from_latent(&h_vec);
+                let mut decoded = st.net.decode_from_latent(&h_vec, target_len);
                 if !drawn_wave.is_empty() {
                     let n_sketch = drawn_wave.len();
+                    let denom = decoded.len().max(1) as f32;
                     for (i, slot) in decoded.iter_mut().enumerate() {
-                        let pos = (i as f32 / TILE_DIM.max(1) as f32) * (n_sketch - 1) as f32;
+                        let pos = (i as f32 / denom) * (n_sketch - 1) as f32;
                         let i0 = pos.floor() as usize;
                         let i1 = (i0 + 1).min(n_sketch - 1);
                         let frac = pos - i0 as f32;
@@ -1270,13 +2002,24 @@ fn handle_client(mut stream: TcpStream, state_arc: Arc<Mutex<ServerState>>) {
                 let preview = build_single_wave_preview(&decoded, WAVE_PREVIEW_SAMPLES);
                 let peak = h_vec.iter().map(|v| v.abs()).fold(0.0_f32, f32::max);
                 let new_idx = st.net_slices.len();
+                let packed = pack_dense_window(&decoded, decoded.len(), st.max_slice_samples);
 
                 st.h_vecs.push(h_vec.clone());
-                st.net_slices.push(decoded.clone());
-                st.seq.push(decoded);
+                st.net_slices.push(decoded);
+                st.lengths.push(target_len);
+                st.slice_starts_sec.push(0.0);
+                st.slice_starts_samples.push(0);
+                st.seq.push(packed);
                 st.peaks.push(peak);
                 st.route_custom.push(new_idx);
                 st.h_vecs_json = json_f32_matrix(&st.h_vecs);
+
+                let _ = save_latent_cloud_3d_bmp(
+                    &st.work_dir.join(LATENT_CLOUD_3D_BMP_PATH),
+                    &st.h_vecs,
+                    &st.lengths,
+                    st.max_slice_samples,
+                );
 
                 let mut previews_json = st.wave_previews_json.trim().to_string();
                 let preview_json = json_f32_array(&preview);
@@ -1292,16 +2035,21 @@ fn handle_client(mut stream: TcpStream, state_arc: Arc<Mutex<ServerState>>) {
                     st.wave_previews_json = previews_json;
                 }
 
+                let effective_sec = target_len as f32 / TARGET_SAMPLE_RATE as f32;
                 println!(
-                    "Neues Slice #{} generiert (path_pts={}, template={:?})",
+                    "Neues Slice #{} generiert (len={}, sec={:.2}, path_pts={}, template={:?})",
                     new_idx,
+                    target_len,
+                    effective_sec,
                     path_pairs.len(),
                     template_slice
                 );
 
                 let resp = format!(
-                    "{{\"slice_index\":{},\"h_vec\":{},\"wave_preview\":{}}}",
+                    "{{\"slice_index\":{},\"length\":{},\"duration_sec\":{:.4},\"h_vec\":{},\"wave_preview\":{}}}",
                     new_idx,
+                    target_len,
+                    effective_sec,
                     json_f32_array(&h_vec),
                     preview_json
                 );
@@ -1310,19 +2058,27 @@ fn handle_client(mut stream: TcpStream, state_arc: Arc<Mutex<ServerState>>) {
             write_http_response(&mut stream, status, "application/json; charset=utf-8", json.as_bytes());
         }
         ("POST", "/api/walk") => {
-            let default_steps = neighbor_walk_steps_for_clip_seconds(CLIP_SECONDS);
-            let max_steps = default_steps.max(96);
             let body_str = String::from_utf8_lossy(&body);
             let mix = extract_json_f32(&body_str, "feedback_mix", 0.0).clamp(0.0, 1.0);
             let rank = extract_json_usize(&body_str, "rank", 1).clamp(1, 8);
             let penalty = extract_json_f32(&body_str, "cooldown_penalty", NEIGHBOR_COOLDOWN_PENALTY).clamp(0.0, 2.0);
             let decay = extract_json_f32(&body_str, "cooldown_decay", NEIGHBOR_COOLDOWN_DECAY).clamp(0.0, 0.99);
-            let steps = extract_json_usize(&body_str, "steps", default_steps).clamp(4, max_steps);
 
             let (json, status) = {
                 let mut st = state_arc.lock().unwrap();
+                let default_steps = st.lengths.len().max(1);
+                let steps = extract_json_usize(&body_str, "steps", default_steps).clamp(1, 64);
                 let (wav_samples, route) = st.net.rollout_latent_neighbor_walk(
-                    &st.seq, &st.h_vecs, steps, rank, NEIGHBOR_SKIP_NATURAL_NEXT, mix, penalty, decay, "custom",
+                    &st.seq,
+                    &st.lengths,
+                    &st.h_vecs,
+                    steps,
+                    rank,
+                    NEIGHBOR_SKIP_NATURAL_NEXT,
+                    mix,
+                    penalty,
+                    decay,
+                    "custom",
                 );
                 let out_path = st.work_dir.join(WALK_CUSTOM_PATH);
                 if save_wav_mono_pcm16(&out_path, TARGET_SAMPLE_RATE, &wav_samples).is_ok() {
@@ -1354,7 +2110,7 @@ fn handle_client(mut stream: TcpStream, state_arc: Arc<Mutex<ServerState>>) {
 
 fn run_http_server(addr: &str, state: ServerState) {
     let listener = TcpListener::bind(addr).expect("HTTP-Server Bind fehlgeschlagen");
-    println!("NeuroLoop UI läuft auf http://{}", addr);
+    println!("NeuroFlow UI laeuft auf http://{}", addr);
     let shared = Arc::new(Mutex::new(state));
     for stream in listener.incoming().flatten() {
         let st = Arc::clone(&shared);
@@ -1367,25 +2123,42 @@ fn write_rollout_wav(work_dir: &Path, file_name: &str, samples: &[f32]) {
         .unwrap_or_else(|e| panic!("WAV-Export {} fehlgeschlagen: {}", file_name, e));
 }
 
+fn print_usage_and_exit() -> ! {
+    eprintln!(
+        "Fehler: --slices <slices.json> ist erforderlich.\nUsage: <prog> <data.wav> --slices <slices.json> [horizon_k=1] [epochs=50000] [lr_start=0.0001] [lr_end=0.0001] [--skip-train]"
+    );
+    std::process::exit(2);
+}
+
 fn main() {
     let mut skip_train = false;
+    let mut slices_path: Option<PathBuf> = None;
     let mut positional: Vec<String> = Vec::new();
-    for arg in env::args().skip(1) {
+
+    let mut raw_args = env::args().skip(1).peekable();
+    while let Some(arg) = raw_args.next() {
         if arg == "--skip-train" {
             skip_train = true;
+        } else if arg == "--slices" {
+            let Some(val) = raw_args.next() else {
+                eprintln!("Fehler: --slices erwartet einen Pfad zu slices.json");
+                std::process::exit(2);
+            };
+            slices_path = Some(PathBuf::from(val));
+        } else if let Some(val) = arg.strip_prefix("--slices=") {
+            slices_path = Some(PathBuf::from(val));
         } else {
             positional.push(arg);
         }
     }
 
+    let slices_file = match slices_path {
+        Some(p) => p,
+        None => print_usage_and_exit(),
+    };
+
     let mut args = positional.into_iter();
-    let wav_path = args.next().unwrap_or_else(|| {
-        eprintln!(
-            "Usage: <prog> <data.wav> [start_sec=29.0] [horizon_k=1] [epochs=50000] [lr_start=0.001] [lr_end=0.00001] [--skip-train]"
-        );
-        std::process::exit(2);
-    });
-    let start_sec: f32 = args.next().and_then(|s| s.parse().ok()).unwrap_or(DEFAULT_START_SECOND);
+    let wav_path = args.next().unwrap_or_else(|| print_usage_and_exit());
     let horizon: usize = args.next().and_then(|s| s.parse().ok()).unwrap_or(DEFAULT_HORIZON).max(1);
     let epochs: usize = args.next().and_then(|s| s.parse().ok()).unwrap_or(DEFAULT_EPOCHS);
     let lr_start: f32 = args.next().and_then(|s| s.parse().ok()).unwrap_or(DEFAULT_LR_START);
@@ -1395,15 +2168,25 @@ fn main() {
         .unwrap_or(DEFAULT_LR_END)
         .clamp(0.0, lr_start);
 
+    let slice_specs = parse_slices_json(&slices_file).unwrap_or_else(|e| {
+        eprintln!("Fehler beim Laden von {}: {}", slices_file.display(), e);
+        std::process::exit(2);
+    });
+
+    let slice_starts_sec: Vec<f32> = slice_specs.iter().map(|s| s.start_sec).collect();
+    let slice_starts_samples: Vec<usize> = slice_specs
+        .iter()
+        .map(|s| (s.start_sec * TARGET_SAMPLE_RATE as f32).round().max(0.0) as usize)
+        .collect();
+
     let work_dir = env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
     let wav = load_wav_mono(Path::new(&wav_path)).expect("WAV laden fehlgeschlagen");
     let song = resample_linear(&wav.samples, wav.sample_rate, TARGET_SAMPLE_RATE);
-    let raw = extract_segment(&song, TARGET_SAMPLE_RATE, start_sec);
-    let seq = make_tensor_sequence(&raw);
-    let wave_previews = build_wave_previews(&seq, WAVE_PREVIEW_SAMPLES);
+    let (seq, lengths, max_slice_samples) = build_slices_from_song(&song, TARGET_SAMPLE_RATE, &slice_specs);
+    let wave_previews = build_wave_previews(&seq, &lengths, max_slice_samples, WAVE_PREVIEW_SAMPLES);
     let wave_previews_json = json_f32_matrix(&wave_previews);
 
-    let mut net = Net::new(0x2026_1221);
+    let mut net = Net::new(0x2026_1221, max_slice_samples);
     let weights_file = work_dir.join(WEIGHTS_PATH);
     if weights_file.exists() {
         load_weights_bin(&weights_file, &mut net).expect("weights.bin laden fehlgeschlagen");
@@ -1411,8 +2194,17 @@ fn main() {
     }
     let mut adam = AdamState::new(&net);
 
-    net.print_summary(horizon);
-    println!("Sequenz: T={} x ({}, {}) | k={} | lr={:.2e}->{:.2e}", seq.len(), GRID_H, GRID_W, horizon, lr_start, lr_end);
+    net.print_summary(horizon, &slice_specs);
+    println!(
+        "Slices ({}): T={} | lengths={:?} | max_len={} | k={} | lr={:.2e}->{:.2e}",
+        slices_file.display(),
+        seq.len(),
+        lengths,
+        max_slice_samples,
+        horizon,
+        lr_start,
+        lr_end
+    );
 
     let effective_epochs = if skip_train { 0 } else { epochs };
     if skip_train && !weights_file.exists() {
@@ -1422,61 +2214,91 @@ fn main() {
         );
     }
 
-    let mut last_caches = Vec::new();
     let mut last_mse = 0.0_f32;
     let mut last_cos2 = 0.0_f32;
+    let mut train_rng: u32 = 0x5EED_1234;
 
     if effective_epochs == 0 {
-        let caches = net.forward_sequence(&seq);
-        let (mse, mean_cos_sq, _) = net.train_mse(&seq, &caches, horizon);
+        let cache = net.forward_gemm_batch(&seq, &lengths, 0.0, 0);
+        let (mse, mean_cos_sq, _) = net.backward_gemm_parallel(&cache);
         println!("Training uebersprungen (--skip-train) | mse {:.2e} | cos2={:.3}", mse, mean_cos_sq);
-        last_caches = caches;
         last_mse = mse;
         last_cos2 = mean_cos_sq;
     } else {
         for ep in 0..effective_epochs {
+            let progress = if effective_epochs <= 1 { 1.0 } else { ep as f32 / (effective_epochs - 1) as f32 };
             let lr = lr_cosine_decay(ep, effective_epochs, lr_start, lr_end);
-            let caches = net.forward_sequence(&seq);
-            let (mse, mean_cos_sq, grads) = net.train_mse(&seq, &caches, horizon);
+            let jitter_std = LATENT_JITTER_STD * (1.0 - 0.7 * progress);
+            let step_seed = train_rng.wrapping_add((ep as u32).wrapping_mul(0x85EB_CA6B));
+            let cache = net.forward_gemm_batch(&seq, &lengths, jitter_std, step_seed);
+            let (mse, mean_cos_sq, mut grads) = net.backward_gemm_parallel(&cache);
+            net.train_mixup_decoder(&cache, &mut grads, &mut train_rng, MIXUP_WEIGHT);
             net.apply_adam(&grads, &mut adam, lr);
             if ep == 0 || (ep + 1) % 25 == 0 || ep + 1 == effective_epochs {
-                print_epoch_stats(ep, mse, lr, mean_cos_sq, &caches, &net);
+                let h_vecs = Net::h_vecs_from_cache(&cache);
+                print_epoch_stats(ep, mse, lr, mean_cos_sq, &h_vecs, &net);
             }
             if SAVE_WEIGHTS_EVERY_N_STEPS > 0 && ((ep + 1) % SAVE_WEIGHTS_EVERY_N_STEPS == 0 || ep + 1 == effective_epochs) {
                 save_weights_bin(&weights_file, &net).expect("weights.bin speichern fehlgeschlagen");
             }
-            last_caches = caches;
             last_mse = mse;
             last_cos2 = mean_cos_sq;
         }
     }
 
-    save_latent_wave_bmp_tiles(&work_dir.join(LATENT_BMP_PATH), &last_caches).expect("Latent-BMP fehlgeschlagen");
+    let eval_cache = net.forward_gemm_batch(&seq, &lengths, 0.0, 0);
+    let h_vecs = Net::h_vecs_from_cache(&eval_cache);
+    save_latent_wave_bmp_tiles(&work_dir.join(LATENT_BMP_PATH), &h_vecs).expect("Latent-BMP fehlgeschlagen");
 
-    let net_slices: Vec<Vec<f32>> = last_caches
-        .iter()
-        .map(|c| c.pred.iter().map(|&v| if v.is_finite() { v.clamp(-1.0, 1.0) } else { 0.0 }).collect())
-        .collect();
-    let h_vecs: Vec<Vec<f32>> = last_caches.iter().map(|c| c.h_vec.clone()).collect();
+    let net_slices = Net::slices_from_cache(&eval_cache);
     let h_vecs_json = json_f32_matrix(&h_vecs);
 
-    let walk_steps = neighbor_walk_steps_for_clip_seconds(CLIP_SECONDS);
+    save_latent_cloud_3d_bmp(&work_dir.join(LATENT_CLOUD_3D_BMP_PATH), &h_vecs, &lengths, max_slice_samples)
+        .expect("3D-Latent-Punktwolke BMP fehlgeschlagen");
+    println!("3D-Latent-Punktwolke gespeichert: {}", work_dir.join(LATENT_CLOUD_3D_BMP_PATH).display());
+
+    let walk_steps = seq.len() * 2;
     let (walk_fb25_raw, route_fb25) = net.rollout_latent_neighbor_walk(
-        &seq, &h_vecs, walk_steps, NEIGHBOR_RANK, NEIGHBOR_SKIP_NATURAL_NEXT,
-        0.25, NEIGHBOR_COOLDOWN_PENALTY, NEIGHBOR_COOLDOWN_DECAY, "fb25",
+        &seq,
+        &lengths,
+        &h_vecs,
+        walk_steps,
+        NEIGHBOR_RANK,
+        NEIGHBOR_SKIP_NATURAL_NEXT,
+        0.25,
+        NEIGHBOR_COOLDOWN_PENALTY,
+        NEIGHBOR_COOLDOWN_DECAY,
+        "fb25",
     );
     let (walk_nofb_raw, route_nofb) = net.rollout_latent_neighbor_walk(
-        &seq, &h_vecs, walk_steps, NEIGHBOR_RANK, NEIGHBOR_SKIP_NATURAL_NEXT,
-        0.0, NEIGHBOR_COOLDOWN_PENALTY, NEIGHBOR_COOLDOWN_DECAY, "nofb",
+        &seq,
+        &lengths,
+        &h_vecs,
+        walk_steps,
+        NEIGHBOR_RANK,
+        NEIGHBOR_SKIP_NATURAL_NEXT,
+        0.0,
+        NEIGHBOR_COOLDOWN_PENALTY,
+        NEIGHBOR_COOLDOWN_DECAY,
+        "nofb",
     );
     let (walk_fb70_raw, route_fb70) = net.rollout_latent_neighbor_walk(
-        &seq, &h_vecs, walk_steps, NEIGHBOR_RANK, NEIGHBOR_SKIP_NATURAL_NEXT,
-        NEIGHBOR_FEEDBACK_MIX, NEIGHBOR_COOLDOWN_PENALTY, NEIGHBOR_COOLDOWN_DECAY, "fb70",
+        &seq,
+        &lengths,
+        &h_vecs,
+        walk_steps,
+        NEIGHBOR_RANK,
+        NEIGHBOR_SKIP_NATURAL_NEXT,
+        NEIGHBOR_FEEDBACK_MIX,
+        NEIGHBOR_COOLDOWN_PENALTY,
+        NEIGHBOR_COOLDOWN_DECAY,
+        "fb70",
     );
 
-    let rollout_raw = net.rollout_autoregressive(&seq[0], seq.len());
-    let multi_raw = net.rollout_all_starts_concat(&seq, CLIP_SAMPLES / TILE_DIM);
-    let morph_raw = net.rollout_latent_morph_sharp(&last_caches, &MORPH_ORDER, MORPH_SUBSTEPS);
+    let morph_order: Vec<usize> = (0..seq.len()).collect();
+    let rollout_raw = net.rollout_autoregressive(&seq[0], &lengths);
+    let multi_raw = net.rollout_all_starts_concat(&seq, &lengths);
+    let morph_raw = net.rollout_latent_morph_sharp(&h_vecs, &lengths, &morph_order, MORPH_SUBSTEPS);
 
     thread::scope(|s| {
         let wd = &work_dir;
@@ -1490,15 +2312,19 @@ fn main() {
     });
 
     let peaks: Vec<f32> = h_vecs.iter().map(|h| h.iter().map(|v| v.abs()).fold(0.0_f32, f32::max)).collect();
-    let f_gate_avg = last_caches.iter().map(|c| c.f_gate.iter().sum::<f32>() / BOTTLENECK_DIM as f32).sum::<f32>()
-        / last_caches.len().max(1) as f32;
+    let latent_norm = mean_latent_norm(&h_vecs);
 
     let addr = env::var("NEUROLOOP_ADDR").unwrap_or_else(|_| DEFAULT_SERVER_ADDR.to_string());
     let state = ServerState {
         mse: last_mse,
         cos2: last_cos2,
-        f_gate: f_gate_avg,
+        latent_norm,
+        song,
         seq,
+        lengths,
+        slice_starts_sec,
+        slice_starts_samples,
+        max_slice_samples,
         net_slices,
         wave_previews_json,
         h_vecs,
@@ -1515,4 +2341,3 @@ fn main() {
     };
     run_http_server(&addr, state);
 }
-
