@@ -1,8 +1,28 @@
 # NeuroLoop · Morpher
 
-**NeuroLoop** is a Neural Network, it embeds audio slices inside a latent space, forming a neighborhood of related patterns that can be morphed through for remixes, sound effects, collages and beat building blocks.
+**NeuroLoop** is a Neural Network, it embeds audio inside a latent space, forming a neighborhood of related patterns that can be morphed through for remixes, sound effects, collages and beat building blocks.
 
-It is written in Rust and comes with a mobile-first HTML page. It runs train and infer on my cheap Smartphone with 1 to 2 mio params.
+It is written in pure Rust (no ext libs) and comes with a mobile-first HTML page. It runs train and infer on my cheap Smartphone with 1 to 2 mio params.
+
+## How does it work?
+
+The net takes audio slices of arbitrary length and puts them in a very small latent space. From there, these compressed points of audio you see in the 3D plot, their simpler form will be used to reconstruct the original. Because the latent space is so tiny and compressed (usually only about 1% of the original wave form) the net is forced to learn general patterns in the slices' waveform. Since many points overlap in latent,  the net is able to generate new audio from these overlaps, not seen in the training data before (generative model).
+
+The fun thing here is, although the net is capable of learning many songs, cool results can be generated with only 1 song as training data.
+
+The results are somewhat dreamy, collage like, and you can turn your favorite songs into meditative loops with the highlights. Another use case is beat production, if you want to give your audio some morphy tunes. 
+
+## Run it 
+
+Being a small net with only three layers, the parameters are determined by the slice length.
+
+The longer your audio is, the longer the compute.
+
+On a Smartphone, you can train 9s slices in a few minutes.
+
+Parameters are to be fine tuned to the case, the initial values are the ones that worked for me.
+
+Usage: krnl <data.wav> [epochs] [lr_enc] [lr_dec] [jitter_prob] [jitter_scale] [lambda_h2] [slices.json] [lambda_overlap] [lambda_z2] [enc_init_scale] [anneal_start_frac] [lambda_mix] [mix_rand_scale] [mix_blend_eye] [--serve [bind_addr]]
 
 Kind regards,
 Felix Bogdanski 
