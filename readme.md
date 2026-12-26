@@ -10,7 +10,7 @@ The net takes audio slices of arbitrary length and puts them in a very small lat
 
 The fun thing here is, although the net is capable of learning many songs, cool results can be generated with only 1 song as training data.
 
-<video src="./dellgriff.mp4" controls></video>
+<video src="https://github.com/user-attachments/assets/b0141ae4-99e4-4cc1-9764-d79a99902654" controls></video>
 
 The results are somewhat dreamy, collage like, and you can turn your favorite songs into meditative loops with the highlights. Another use case is beat production, if you want to give your audio stems some morphy tunes. 
 
