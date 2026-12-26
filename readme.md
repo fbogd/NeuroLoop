@@ -20,7 +20,7 @@ The longer your audio is, the longer the compute.
 
 On a Smartphone, you can train 9s slices in a few minutes.
 
-Parameters are to be fine tuned to the case, the initial values are the ones that worked for me.
+Parameters are to be fine tuned to the case, the initial values are the ones that worked for me. Make sure your wav data is mono and in the right sample rate.
 
 ```bash
 Usage: krnl <data.wav> [epochs] [lr_enc] [lr_dec] [jitter_prob] [jitter_scale] [lambda_h2] [slices.json] [lambda_overlap] [lambda_z2] [enc_init_scale] [anneal_start_frac] [lambda_mix] [mix_rand_scale] [mix_blend_eye] [--serve [bind_addr]]
