@@ -8,9 +8,9 @@ It is written in pure Rust (no ext libs) and comes with a mobile-first HTML page
 
 The net takes audio slices of arbitrary length and puts them in a very small latent space. From there, these compressed points of audio you see in the 3D plot, their simpler form will be used to reconstruct the original. Because the latent space is so tiny and compressed (usually only about 1% of the original waveform) the net is forced to learn general patterns in the slices' waveform. Since many points overlap in latent,  the net is able to generate new audio from these overlaps, which it has not seen in the training data before (generative model).
 
-The fun thing here is, although the net is capable of learning many songs, cool results can be generated with only 1 song as training data.
+The fun thing here is, although the net is capable of learning many songs, cool results can be generated with only 1 song as training data:
 
-<video src="https://github.com/user-attachments/assets/51a7d752-4177-4c31-9db1-554e0dbc60b2" controls></video>
+[Generated with NeuroLoop: Bones - DellGriffith](./dellgriffith.wav) 
 
 The results are somewhat dreamy, collage like, and you can turn your favorite songs into meditative loops with the highlights. Another use case is beat production, if you want to give your audio stems some morphy tunes. 
 
