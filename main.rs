@@ -18,7 +18,7 @@ const WALK_CHUNK_SAMPLES: usize = 16_384; // ~1.0 s bei 16384 Hz
 const WALK_XFADE_SAMPLES: usize = 0; // 0 = kein Kammfilter-Flimmern
 const COL_SWAP_PAIRS: &[(usize, usize)] = &[(0, 8)];
 const PERM_TARGET_PEAK: f32 = 1.0;
-const LAMBDA_RMS: f32 = 1.5;
+const LAMBDA_RMS: f32 = 1.0;
 const MORPH_MAX_BOOST: f32 = 1.0;
 
 #[derive(Clone)]
