@@ -25,9 +25,26 @@ On a Smartphone, you can train 9s slices in a few minutes.
 
 Parameters are to be fine tuned to the case, the initial values are the ones that worked for me. Make sure your wav data is mono and in the right sample rate.
 
+So, find your parameters, slices (json) and sample rate of your.wav file and then compile it:
+
+```bash
+cargo compile --release
+```
+Then run:
+
 ```bash
 Usage: krnl <data.wav> [epochs] [lr_enc] [lr_dec] [jitter_prob] [jitter_scale] [lambda_h2] [slices.json] [lambda_overlap] [lambda_z2] [enc_init_scale] [anneal_start_frac] [lambda_mix] [mix_rand_scale] [mix_blend_eye] [--serve [bind_addr]]
 ```
+
+You will see the epoch log on console. If weights.bin is found, train will be skipped. 
+
+```bash
+ep 1100 | mse 1.7381e-2 | mean(h^2) 0.0593 | pull 0.0275 | max|z| 0.49 | sat 0.00 | p_cur 0.2000
+ep 1125 | mse 1.6633e-2 | mean(h^2) 0.0575 | pull 0.0314 | max|z| 0.49 | sat 0.00 | p_cur 0.2000
+ep 1150 | mse 1.5822e-2 | mean(h^2) 0.0552 | pull 0.0342 | max|z| 0.55 | sat 0.00 | p_cur 0.2000
+```
+
+After all, the server is running locally and gives the front end.
 
 Kind regards,
 Felix Bogdanski 
