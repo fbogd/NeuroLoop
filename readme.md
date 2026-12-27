@@ -13,7 +13,7 @@ The fun thing here is, although the net is capable of learning many songs, cool 
 - [Bones - DellGriffith](./audio/dellgriffith.wav) 
 - [Chrissy Jeey - Als du gingst](./audio/alsdugingst.wav)
 
-The results are somewhat dreamy, collage like, and they differ from the original, because all learned slices influenced each other, you can here these morphs and blends. You can turn your favorite songs into meditative loops with the highlights. Another use case is beat production, if you want to give your audio stems some morphy tunes. 
+The results are somewhat dreamy, collage like, and they differ from the original, because all learned slices influenced each other, you can here these morphs and blends. You turn your favorite songs into meditative loops with the highlights. Another use case is beat production, if you want to give your audio stems some morphy tunes. 
 
 ## Run it 
 
