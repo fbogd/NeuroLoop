@@ -10,8 +10,8 @@ The net takes audio slices of arbitrary length and puts them in a very small lat
 
 The fun thing here is, although the net is capable of learning many songs, cool results can be generated with only 1 song as training data:
 
-[Generated with NeuroLoop: Bones - DellGriffith](./audio/dellgriffith.wav) 
-[Generated with NeuroLoop: Chrissy Jeey - Als du gingst](./audio/alsdugingst.wav)
+- [Bones - DellGriffith](./audio/dellgriffith.wav) 
+- [Chrissy Jeey - Als du gingst](./audio/alsdugingst.wav)
 
 The results are somewhat dreamy, collage like, and they differ alot from the original. You can turn your favorite songs into meditative loops with the highlights. Another use case is beat production, if you want to give your audio stems some morphy tunes. 
 
