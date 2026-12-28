@@ -19,9 +19,7 @@ The results are somewhat dreamy, collage like, and they differ from the original
 
 Being a small net with only three layers, the parameters are determined by the slice length.
 
-The longer your audio is, the longer the compute.
-
-On a Smartphone, you can train 9s slices in a few minutes.
+The longer your audio is, the longer the compute. On a Smartphone, you can train some 7s slices in an hour.
 
 Parameters are to be fine tuned to the case, the initial values are the ones that worked for me. Make sure your wav data is mono and in the right sample rate.
 
