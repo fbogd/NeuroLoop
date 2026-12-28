@@ -6,20 +6,22 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 const SAMPLE_RATE: usize = 16_384;
-const DEFAULT_SLICE_SAMPLES: usize = SAMPLE_RATE * 3; // Fallback ohne slices.json
+const DEFAULT_SLICE_SAMPLES: usize = SAMPLE_RATE * 3; // Fallback without slices.json
 const LATENT_DIM: usize = 18;
+const MIX_LEN: usize = LATENT_DIM * LATENT_DIM;
 const BEST_SEED: u64 = 0x9E37_79B9_D1B5_4A32;
 const LATENT_BMP: &str = "latent_3d.bmp";
 const WEIGHTS_FILE: &str = "weights.bin";
-const WEIGHTS_MAGIC: &[u8; 8] = b"KRNLAE01";
+const WEIGHTS_MAGIC: &[u8; 8] = b"KRNLAE02";
 const SAVE_EVERY_EPOCHS: usize = 250;
 const RAND_WAV_COUNT: usize = 4;
-const WALK_CHUNK_SAMPLES: usize = 16_384; // ~1.0 s bei 16384 Hz
-const WALK_XFADE_SAMPLES: usize = 0; // 0 = kein Kammfilter-Flimmern
+const WALK_CHUNK_SAMPLES: usize = 57_344; // ~3.5 s at 16384 Hz (7 s at 8192 Hz)
+const WALK_XFADE_SAMPLES: usize = 0; // 0 = default OLA crossfade in render_steps_wav
 const COL_SWAP_PAIRS: &[(usize, usize)] = &[(0, 8)];
 const PERM_TARGET_PEAK: f32 = 1.0;
 const LAMBDA_RMS: f32 = 1.0;
-const MORPH_MAX_BOOST: f32 = 1.0;
+const HYPER_MIX_SCALE: f32 = 0.20;
+const HYPER_L2_REG: f32 = 1e-5;
 
 #[derive(Clone)]
 struct TrainEpochLog {
@@ -111,16 +113,13 @@ fn splitmix64_u01(state: &mut u64) -> f32 {
     ((z >> 40) as f32) / ((1u32 << 24) as f32)
 }
 
-/// 2^x-Jitter fuer den Encoder:
-/// - u in [0, 1) bestimmt Wahrscheinlichkeit (prob) und Exponenten x in [-8, -1]
-/// - Vorzeichen zufaellig (+/-), skaliert mit jitter_scale
 #[inline]
 fn pow2_jitter(rng: &mut u64, prob: f32, jitter_scale: f32) -> f32 {
     if jitter_scale <= 0.0 || splitmix64_u01(rng) >= prob {
         return 0.0;
     }
     let u = splitmix64_u01(rng);
-    let x = -8.0 + u * 7.0; // [-8.0, -1.0] -> 2^x in [1/256, 1/2]
+    let x = -8.0 + u * 7.0;
     let sign = if (splitmix64_next(rng) & 1) == 0 {
         1.0
     } else {
@@ -134,6 +133,8 @@ struct AeWeights {
     w_enc: Vec<f32>,
     b_enc: Vec<f32>,
     m_mix: Vec<f32>,
+    w_hyper: Vec<f32>,
+    b_hyper: Vec<f32>,
     w_dec: Vec<f32>,
     b_dec: Vec<f32>,
 }
@@ -165,6 +166,8 @@ fn save_weights_bin(path: &Path, dim: usize, snap: &AeWeights) -> io::Result<()>
         write_f32_slice(&mut w, &snap.w_enc)?;
         write_f32_slice(&mut w, &snap.b_enc)?;
         write_f32_slice(&mut w, &snap.m_mix)?;
+        write_f32_slice(&mut w, &snap.w_hyper)?;
+        write_f32_slice(&mut w, &snap.b_hyper)?;
         write_f32_slice(&mut w, &snap.w_dec)?;
         write_f32_slice(&mut w, &snap.b_dec)?;
         w.flush()?;
@@ -182,7 +185,7 @@ fn load_weights_bin(path: &Path, expected_dim: usize) -> io::Result<AeWeights> {
     if &magic != WEIGHTS_MAGIC {
         return Err(io::Error::new(
             io::ErrorKind::InvalidData,
-            "Ungueltiger Magic-Header in weights.bin",
+            "Invalid magic header in weights.bin (expected KRNLAE02)",
         ));
     }
     let mut u4 = [0u8; 4];
@@ -195,7 +198,7 @@ fn load_weights_bin(path: &Path, expected_dim: usize) -> io::Result<AeWeights> {
         return Err(io::Error::new(
             io::ErrorKind::InvalidData,
             format!(
-                "Dimensions-Mismatch in weights.bin: Datei hat {}x{}, erwartet {}x{}",
+                "Dimension mismatch in weights.bin: file has {}x{}, expected {}x{}",
                 dim, latent_dim, expected_dim, LATENT_DIM
             ),
         ));
@@ -203,7 +206,9 @@ fn load_weights_bin(path: &Path, expected_dim: usize) -> io::Result<AeWeights> {
 
     let w_enc = read_f32_vec(&mut r, LATENT_DIM * dim)?;
     let b_enc = read_f32_vec(&mut r, LATENT_DIM)?;
-    let m_mix = read_f32_vec(&mut r, LATENT_DIM * LATENT_DIM)?;
+    let m_mix = read_f32_vec(&mut r, MIX_LEN)?;
+    let w_hyper = read_f32_vec(&mut r, MIX_LEN * LATENT_DIM)?;
+    let b_hyper = read_f32_vec(&mut r, MIX_LEN)?;
     let w_dec = read_f32_vec(&mut r, dim * LATENT_DIM)?;
     let b_dec = read_f32_vec(&mut r, dim)?;
 
@@ -211,23 +216,28 @@ fn load_weights_bin(path: &Path, expected_dim: usize) -> io::Result<AeWeights> {
         w_enc,
         b_enc,
         m_mix,
+        w_hyper,
+        b_hyper,
         w_dec,
         b_dec,
     })
 }
 
-/// Dense Autoencoder: dim -> LATENT_DIM tanh (+ 2^x-Jitter) -> LATENT_DIM Channel-Mix -> dim linear
 #[derive(Clone)]
 struct DenseAE {
     dim: usize,
     w_enc: Vec<f32>,
     b_enc: Vec<f32>,
     m_mix: Vec<f32>,
+    w_hyper: Vec<f32>,
+    b_hyper: Vec<f32>,
     w_dec: Vec<f32>,
     b_dec: Vec<f32>,
     opt_we: Adam1D,
     opt_be: Adam1D,
     opt_mix: Adam1D,
+    opt_whyper: Adam1D,
+    opt_bhyper: Adam1D,
     opt_wd: Adam1D,
     opt_bd: Adam1D,
     jitter_rng: u64,
@@ -256,7 +266,7 @@ impl DenseAE {
             .map(|_| splitmix64_f32(&mut s) * xavier_dec)
             .collect();
 
-        let mut m_mix = vec![0.0_f32; LATENT_DIM * LATENT_DIM];
+        let mut m_mix = vec![0.0_f32; MIX_LEN];
         for r in 0..LATENT_DIM {
             for c in 0..LATENT_DIM {
                 let base = if r == c { 1.0 } else { 0.0 };
@@ -264,16 +274,23 @@ impl DenseAE {
             }
         }
 
+        let w_hyper = vec![0.0_f32; MIX_LEN * LATENT_DIM];
+        let b_hyper = vec![0.0_f32; MIX_LEN];
+
         Self {
             opt_we: Adam1D::new(w_enc.len()),
             opt_be: Adam1D::new(LATENT_DIM),
             opt_mix: Adam1D::new(m_mix.len()),
+            opt_whyper: Adam1D::new(w_hyper.len()),
+            opt_bhyper: Adam1D::new(b_hyper.len()),
             opt_wd: Adam1D::new(w_dec.len()),
             opt_bd: Adam1D::new(dim),
             dim,
             w_enc,
             b_enc: vec![0.0; LATENT_DIM],
             m_mix,
+            w_hyper,
+            b_hyper,
             w_dec,
             b_dec: vec![0.0; dim],
             jitter_rng: seed ^ 0xD1B5_4A32_9E37_79B9,
@@ -285,6 +302,8 @@ impl DenseAE {
             w_enc: self.w_enc.clone(),
             b_enc: self.b_enc.clone(),
             m_mix: self.m_mix.clone(),
+            w_hyper: self.w_hyper.clone(),
+            b_hyper: self.b_hyper.clone(),
             w_dec: self.w_dec.clone(),
             b_dec: self.b_dec.clone(),
         }
@@ -294,6 +313,8 @@ impl DenseAE {
         self.w_enc.copy_from_slice(&snap.w_enc);
         self.b_enc.copy_from_slice(&snap.b_enc);
         self.m_mix.copy_from_slice(&snap.m_mix);
+        self.w_hyper.copy_from_slice(&snap.w_hyper);
+        self.b_hyper.copy_from_slice(&snap.b_hyper);
         self.w_dec.copy_from_slice(&snap.w_dec);
         self.b_dec.copy_from_slice(&snap.b_dec);
     }
@@ -311,16 +332,37 @@ impl DenseAE {
         z
     }
 
-    /// Deterministischer Encoder ohne Jitter.
     fn encode_deterministic(&self, x: &[f32]) -> Vec<f32> {
-        self.encode_pre_tanh(x)
-            .into_iter()
-            .map(|v| v.tanh())
-            .collect()
+        let mut z = self.encode_pre_tanh(x);
+        for v in z.iter_mut() {
+            *v = v.tanh();
+        }
+        z
+    }
+
+    fn compute_hyper_mix_from_base(&self, h: &[f32], m_base: &[f32]) -> (Vec<f32>, Vec<f32>) {
+        let mut hyper_th = vec![0.0_f32; MIX_LEN];
+        let mut m_dyn = vec![0.0_f32; MIX_LEN];
+        for k in 0..MIX_LEN {
+            let mut acc = self.b_hyper[k];
+            let row = &self.w_hyper[k * LATENT_DIM..(k + 1) * LATENT_DIM];
+            for j in 0..LATENT_DIM {
+                acc += row[j] * h[j];
+            }
+            let th = acc.tanh();
+            hyper_th[k] = th;
+            m_dyn[k] = m_base[k] + HYPER_MIX_SCALE * th;
+        }
+        (m_dyn, hyper_th)
+    }
+
+    fn compute_dynamic_mix(&self, h: &[f32]) -> Vec<f32> {
+        self.compute_hyper_mix_from_base(h, &self.m_mix).0
     }
 
     fn mix_latent(&self, h: &[f32]) -> Vec<f32> {
-        mix_latent_with_matrix(h, &self.m_mix)
+        let m_dyn = self.compute_dynamic_mix(h);
+        mix_latent_with_matrix(h, &m_dyn)
     }
 
     fn decode(&self, h: &[f32]) -> Vec<f32> {
@@ -339,6 +381,11 @@ impl DenseAE {
     fn decode_with_mix(&self, h: &[f32], m_mix: &[f32]) -> Vec<f32> {
         let h_mixed = mix_latent_with_matrix(h, m_mix);
         self.decode(&h_mixed)
+    }
+
+    fn decode_with_hyper_base(&self, h: &[f32], m_base: &[f32]) -> Vec<f32> {
+        let m_dyn = self.compute_hyper_mix_from_base(h, m_base).0;
+        self.decode_with_mix(h, &m_dyn)
     }
 
     fn forward(&self, x: &[f32]) -> (Vec<f32>, Vec<f32>) {
@@ -370,34 +417,66 @@ impl DenseAE {
 
         let mut g_we = vec![0.0_f32; self.w_enc.len()];
         let mut g_be = vec![0.0_f32; LATENT_DIM];
-        let mut g_mix = vec![0.0_f32; self.m_mix.len()];
+        let mut g_mix = vec![0.0_f32; MIX_LEN];
+        let mut g_whyper = vec![0.0_f32; self.w_hyper.len()];
+        let mut g_bhyper = vec![0.0_f32; MIX_LEN];
         let mut g_wd = vec![0.0_f32; self.w_dec.len()];
         let mut g_bd = vec![0.0_f32; self.dim];
 
-        let mut zs: Vec<Vec<f32>> = Vec::with_capacity(b_len);
-        let mut hs: Vec<Vec<f32>> = Vec::with_capacity(b_len);
-        let mut h_mixes: Vec<Vec<f32>> = Vec::with_capacity(b_len);
-        let mut d_h_mixes: Vec<Vec<f32>> = vec![vec![0.0_f32; LATENT_DIM]; b_len];
+        let mut zs = vec![0.0_f32; b_len * LATENT_DIM];
+        let mut hs = vec![0.0_f32; b_len * LATENT_DIM];
+        let mut m_dyns = vec![0.0_f32; b_len * MIX_LEN];
+        let mut hyper_ths = vec![0.0_f32; b_len * MIX_LEN];
+        let mut h_mixes = vec![0.0_f32; b_len * LATENT_DIM];
+        let mut d_h_mixes = vec![0.0_f32; b_len * LATENT_DIM];
 
         let mut mse = 0.0_f64;
         let mut h2_sum = 0.0_f64;
         let mut max_abs_z = 0.0_f32;
 
         for (bi, &x) in batch.iter().enumerate() {
-            let z = self.encode_pre_tanh(x);
-            for &zv in &z {
-                max_abs_z = max_abs_z.max(zv.abs());
-            }
-
-            let mut h = vec![0.0_f32; LATENT_DIM];
+            let z_slice = &mut zs[bi * LATENT_DIM..(bi + 1) * LATENT_DIM];
             for j in 0..LATENT_DIM {
-                let base = z[j].tanh();
-                let delta = pow2_jitter(&mut self.jitter_rng, jitter_prob, jitter_scale);
-                h[j] = (base + delta).clamp(-1.0, 1.0);
+                let mut acc = self.b_enc[j];
+                let row = &self.w_enc[j * self.dim..(j + 1) * self.dim];
+                for i in 0..self.dim {
+                    acc += row[i] * x[i];
+                }
+                z_slice[j] = acc;
+                max_abs_z = max_abs_z.max(acc.abs());
             }
 
-            let h_mix = self.mix_latent(&h);
-            let y = self.decode(&h_mix);
+            let h_slice = &mut hs[bi * LATENT_DIM..(bi + 1) * LATENT_DIM];
+            for j in 0..LATENT_DIM {
+                let base = z_slice[j].tanh();
+                let delta = pow2_jitter(&mut self.jitter_rng, jitter_prob, jitter_scale);
+                h_slice[j] = (base + delta).clamp(-1.0, 1.0);
+            }
+
+            let m_dyn_slice = &mut m_dyns[bi * MIX_LEN..(bi + 1) * MIX_LEN];
+            let hth_slice = &mut hyper_ths[bi * MIX_LEN..(bi + 1) * MIX_LEN];
+            for k in 0..MIX_LEN {
+                let mut acc = self.b_hyper[k];
+                let row = &self.w_hyper[k * LATENT_DIM..(k + 1) * LATENT_DIM];
+                for j in 0..LATENT_DIM {
+                    acc += row[j] * h_slice[j];
+                }
+                let th = acc.tanh();
+                hth_slice[k] = th;
+                m_dyn_slice[k] = self.m_mix[k] + HYPER_MIX_SCALE * th;
+            }
+
+            let hm_slice = &mut h_mixes[bi * LATENT_DIM..(bi + 1) * LATENT_DIM];
+            for r in 0..LATENT_DIM {
+                let mut acc = 0.0_f32;
+                let row = &m_dyn_slice[r * LATENT_DIM..(r + 1) * LATENT_DIM];
+                for c in 0..LATENT_DIM {
+                    acc += row[c] * h_slice[c];
+                }
+                hm_slice[r] = acc;
+            }
+
+            let y = self.decode(hm_slice);
 
             let act_len = active_lens
                 .get(bi)
@@ -422,6 +501,7 @@ impl DenseAE {
                 0.0
             };
 
+            let d_hm_slice = &mut d_h_mixes[bi * LATENT_DIM..(bi + 1) * LATENT_DIM];
             for i in 0..self.dim {
                 let err = y[i] - x[i];
                 mse += (err * err) as f64;
@@ -432,30 +512,36 @@ impl DenseAE {
                 g_bd[i] += gy;
                 let row = &self.w_dec[i * LATENT_DIM..(i + 1) * LATENT_DIM];
                 for j in 0..LATENT_DIM {
-                    g_wd[i * LATENT_DIM + j] += gy * h_mix[j];
-                    d_h_mixes[bi][j] += gy * row[j];
+                    g_wd[i * LATENT_DIM + j] += gy * hm_slice[j];
+                    d_hm_slice[j] += gy * row[j];
                 }
             }
 
             let mut sample_h2 = 0.0_f64;
             for j in 0..LATENT_DIM {
-                sample_h2 += (h[j] * h[j]) as f64;
+                sample_h2 += (h_slice[j] * h_slice[j]) as f64;
             }
             h2_sum += sample_h2 * inv_k as f64;
-
-            zs.push(z);
-            hs.push(h);
-            h_mixes.push(h_mix);
         }
 
-        let mut d_hs: Vec<Vec<f32>> = vec![vec![0.0_f32; LATENT_DIM]; b_len];
+        let mut d_hs = vec![0.0_f32; b_len * LATENT_DIM];
+        let mut d_m_dyns = vec![0.0_f32; b_len * MIX_LEN];
+
         for bi in 0..b_len {
+            let m_dyn = &m_dyns[bi * MIX_LEN..(bi + 1) * MIX_LEN];
+            let h = &hs[bi * LATENT_DIM..(bi + 1) * LATENT_DIM];
+            let hm = &h_mixes[bi * LATENT_DIM..(bi + 1) * LATENT_DIM];
+            let d_hm_slice = &d_h_mixes[bi * LATENT_DIM..(bi + 1) * LATENT_DIM];
+            let d_h_slice = &mut d_hs[bi * LATENT_DIM..(bi + 1) * LATENT_DIM];
+            let d_m_slice = &mut d_m_dyns[bi * MIX_LEN..(bi + 1) * MIX_LEN];
+
             for r in 0..LATENT_DIM {
-                let d_hm = d_h_mixes[bi][r] + (2.0 * lambda_h2 * inv_k) * h_mixes[bi][r];
-                let row = &self.m_mix[r * LATENT_DIM..(r + 1) * LATENT_DIM];
+                let d_hm = d_hm_slice[r] + (2.0 * lambda_h2 * inv_k) * hm[r];
+                let row = &m_dyn[r * LATENT_DIM..(r + 1) * LATENT_DIM];
                 for c in 0..LATENT_DIM {
-                    g_mix[r * LATENT_DIM + c] += d_hm * hs[bi][c];
-                    d_hs[bi][c] += d_hm * row[c];
+                    let idx = r * LATENT_DIM + c;
+                    d_m_slice[idx] += d_hm * h[c];
+                    d_h_slice[c] += d_hm * row[c];
                 }
             }
         }
@@ -467,7 +553,7 @@ impl DenseAE {
                 for b in (a + 1)..b_len {
                     let mut dist2_mean = 0.0_f32;
                     for j in 0..LATENT_DIM {
-                        let diff = h_mixes[a][j] - h_mixes[b][j];
+                        let diff = h_mixes[a * LATENT_DIM + j] - h_mixes[b * LATENT_DIM + j];
                         dist2_mean += diff * diff;
                     }
                     dist2_mean *= inv_k;
@@ -481,23 +567,47 @@ impl DenseAE {
             for a in 0..b_len {
                 for b in (a + 1)..b_len {
                     for j in 0..LATENT_DIM {
-                        let grad = grad_scale * (h_mixes[a][j] - h_mixes[b][j]);
-                        let row = &self.m_mix[j * LATENT_DIM..(j + 1) * LATENT_DIM];
+                        let diff = h_mixes[a * LATENT_DIM + j] - h_mixes[b * LATENT_DIM + j];
+                        let grad = grad_scale * diff;
+                        let row_a = &m_dyns[a * MIX_LEN + j * LATENT_DIM..a * MIX_LEN + (j + 1) * LATENT_DIM];
+                        let row_b = &m_dyns[b * MIX_LEN + j * LATENT_DIM..b * MIX_LEN + (j + 1) * LATENT_DIM];
                         for c in 0..LATENT_DIM {
-                            g_mix[j * LATENT_DIM + c] += grad * hs[a][c] - grad * hs[b][c];
-                            d_hs[a][c] += grad * row[c];
-                            d_hs[b][c] -= grad * row[c];
+                            let idx_a = a * MIX_LEN + j * LATENT_DIM + c;
+                            let idx_b = b * MIX_LEN + j * LATENT_DIM + c;
+                            d_m_dyns[idx_a] += grad * hs[a * LATENT_DIM + c];
+                            d_m_dyns[idx_b] -= grad * hs[b * LATENT_DIM + c];
+                            d_hs[a * LATENT_DIM + c] += grad * row_a[c];
+                            d_hs[b * LATENT_DIM + c] -= grad * row_b[c];
                         }
                     }
                 }
             }
         }
 
+        for bi in 0..b_len {
+            let h = &hs[bi * LATENT_DIM..(bi + 1) * LATENT_DIM];
+            let hyper_th = &hyper_ths[bi * MIX_LEN..(bi + 1) * MIX_LEN];
+            let d_m = &d_m_dyns[bi * MIX_LEN..(bi + 1) * MIX_LEN];
+            let d_h_slice = &mut d_hs[bi * LATENT_DIM..(bi + 1) * LATENT_DIM];
+            for k in 0..MIX_LEN {
+                let dm = d_m[k];
+                g_mix[k] += dm;
+                let d_pre = dm * HYPER_MIX_SCALE * (1.0 - hyper_th[k] * hyper_th[k]);
+                g_bhyper[k] += d_pre;
+                let w_row = &self.w_hyper[k * LATENT_DIM..(k + 1) * LATENT_DIM];
+                for j in 0..LATENT_DIM {
+                    g_whyper[k * LATENT_DIM + j] += d_pre * h[j];
+                    d_h_slice[j] += d_pre * w_row[j];
+                }
+            }
+        }
+
         for (bi, &x) in batch.iter().enumerate() {
-            let z = &zs[bi];
+            let z = &zs[bi * LATENT_DIM..(bi + 1) * LATENT_DIM];
+            let d_h_slice = &d_hs[bi * LATENT_DIM..(bi + 1) * LATENT_DIM];
             for j in 0..LATENT_DIM {
                 let th = z[j].tanh();
-                let gz_recon = d_hs[bi][j] * (1.0 - th * th);
+                let gz_recon = d_h_slice[j] * (1.0 - th * th);
                 let gz_z2 = (2.0 * lambda_z2 * inv_k) * z[j];
                 let gz = gz_recon + gz_z2;
 
@@ -519,16 +629,36 @@ impl DenseAE {
             }
         }
 
+        if HYPER_L2_REG > 0.0 {
+            for v in g_whyper.iter_mut().zip(self.w_hyper.iter()) {
+                *v.0 += 2.0 * HYPER_L2_REG * (*v.1) * n;
+            }
+            for v in g_bhyper.iter_mut().zip(self.b_hyper.iter()) {
+                *v.0 += 2.0 * HYPER_L2_REG * (*v.1) * n;
+            }
+        }
+
         let inv = 1.0 / n;
-        for g in [&mut g_we, &mut g_be, &mut g_mix, &mut g_wd, &mut g_bd] {
+        for g in [
+            &mut g_we,
+            &mut g_be,
+            &mut g_mix,
+            &mut g_whyper,
+            &mut g_bhyper,
+            &mut g_wd,
+            &mut g_bd,
+        ] {
             for v in g.iter_mut() {
                 *v *= inv;
             }
         }
 
+        let lr_hyper = lr_mix * 0.5;
         self.opt_we.step(&mut self.w_enc, &g_we, lr_enc);
         self.opt_be.step(&mut self.b_enc, &g_be, lr_enc);
         self.opt_mix.step(&mut self.m_mix, &g_mix, lr_mix);
+        self.opt_whyper.step(&mut self.w_hyper, &g_whyper, lr_hyper);
+        self.opt_bhyper.step(&mut self.b_hyper, &g_bhyper, lr_hyper);
         self.opt_wd.step(&mut self.w_dec, &g_wd, lr_dec);
         self.opt_bd.step(&mut self.b_dec, &g_bd, lr_dec);
 
@@ -549,57 +679,46 @@ fn compute_rms(samples: &[f32], len: usize) -> f32 {
     (sum2 / n as f64).sqrt() as f32
 }
 
-fn estimate_target_rms_for_latent(
-    latent: &[f32],
-    slice_latents: &[Vec<f32>],
-    slice_rms: &[f32],
-) -> Option<f32> {
+fn target_rms_for_latent(h: &[f32], slice_latents: &[Vec<f32>], slice_rms: &[f32]) -> Option<f32> {
     if slice_latents.is_empty() || slice_rms.is_empty() {
         return None;
     }
-
-    let mut weighted_sum = 0.0_f64;
-    let mut weight_total = 0.0_f64;
-    let mut min_dist = f64::INFINITY;
-
-    for (h_ref, &rms_ref) in slice_latents.iter().zip(slice_rms.iter()) {
-        let mut dist2 = 0.0_f64;
-        for j in 0..LATENT_DIM {
-            let a = latent.get(j).copied().unwrap_or(0.0) as f64;
-            let b = h_ref.get(j).copied().unwrap_or(0.0) as f64;
-            let d = a - b;
-            dist2 += d * d;
-        }
-        let dist = dist2.sqrt();
-        min_dist = min_dist.min(dist);
-        let w = 1.0 / (dist + 1e-3).powi(2);
-        weighted_sum += w * (rms_ref as f64);
-        weight_total += w;
-    }
-
-    // Exakter Anker-Treffer: keinen Dip-Boost erzwingen.
-    if min_dist <= 1e-4 || weight_total <= 0.0 {
+    let count = slice_latents.len().min(slice_rms.len());
+    if count == 0 {
         return None;
     }
 
-    Some((weighted_sum / weight_total) as f32)
-}
+    let mut w_sum = 0.0_f64;
+    let mut rms_sum = 0.0_f64;
+    let eps = 1e-6_f64;
 
-fn apply_dip_rms_compensation(
-    seg: &mut [f32],
-    latent: &[f32],
-    slice_latents: &[Vec<f32>],
-    slice_rms: &[f32],
-) {
-    let Some(target_rms) = estimate_target_rms_for_latent(latent, slice_latents, slice_rms) else {
-        return;
-    };
-    let cur_rms = compute_rms(seg, seg.len());
-    if cur_rms > 1e-6 && cur_rms < target_rms {
-        let gain = (target_rms / cur_rms).clamp(1.0, MORPH_MAX_BOOST);
-        for s in seg.iter_mut() {
-            *s *= gain;
+    for i in 0..count {
+        let sl = &slice_latents[i];
+        let r = slice_rms[i];
+        if !r.is_finite() || r <= 1e-8 {
+            continue;
         }
+        let dims = h.len().max(sl.len()).max(1);
+        let mut dist2 = 0.0_f64;
+        for j in 0..dims {
+            let a = h.get(j).copied().unwrap_or(0.0) as f64;
+            let b = sl.get(j).copied().unwrap_or(0.0) as f64;
+            let d = a - b;
+            dist2 += d * d;
+        }
+        let dist = (dist2 / dims as f64).sqrt();
+        if dist <= 1e-5 {
+            return Some(r);
+        }
+        let w = 1.0 / (dist.powi(2) + eps);
+        w_sum += w;
+        rms_sum += w * (r as f64);
+    }
+
+    if w_sum > 0.0 {
+        Some((rms_sum / w_sum) as f32)
+    } else {
+        None
     }
 }
 
@@ -630,8 +749,21 @@ fn matrix_stats(m: &[f32]) -> (f32, f32, f32) {
 
 fn normalize_peak(samples: &mut [f32], target_peak: f32) -> (f32, f32) {
     let peak = samples.iter().fold(0.0_f32, |m, &v| m.max(v.abs()));
-    if peak > target_peak && peak > 0.0 {
+    if target_peak > 0.0 && peak > 0.0 {
         let gain = target_peak / peak;
+        for s in samples.iter_mut() {
+            *s *= gain;
+        }
+        (peak, gain)
+    } else {
+        (peak, 1.0)
+    }
+}
+
+fn limit_peak_if_needed(samples: &mut [f32], max_peak: f32) -> (f32, f32) {
+    let peak = samples.iter().fold(0.0_f32, |m, &v| m.max(v.abs()));
+    if max_peak > 0.0 && peak > max_peak {
+        let gain = max_peak / peak;
         for s in samples.iter_mut() {
             *s *= gain;
         }
@@ -647,7 +779,7 @@ fn randomize_mix_matrix(
     jitter_amount: f32,
     blend_identity: f32,
 ) -> Vec<f32> {
-    let mut m = vec![0.0_f32; LATENT_DIM * LATENT_DIM];
+    let mut m = vec![0.0_f32; MIX_LEN];
     let b = blend_identity.clamp(0.0_f32, 1.0_f32);
     for r in 0..LATENT_DIM {
         for c in 0..LATENT_DIM {
@@ -728,7 +860,7 @@ fn render_latent_walk_with_matrix_wav(
     ae: &DenseAE,
     anchors: &[Vec<f32>],
     total_samples: usize,
-    m_fixed: &[f32],
+    m_base: &[f32],
 ) -> Vec<f32> {
     let total_samples = total_samples.max(1);
     let chunk_len = WALK_CHUNK_SAMPLES.max(1);
@@ -755,9 +887,9 @@ fn render_latent_walk_with_matrix_wav(
             h[j] = (1.0 - frac) * anchors[i0][j] + frac * anchors[i1][j];
         }
 
-        let seg = ae.decode_with_mix(&h, m_fixed);
+        let seg = ae.decode_with_hyper_base(&h, m_base);
         for s in 0..len {
-            let mut val = seg[s];
+            let mut val = seg.get(s).copied().unwrap_or(0.0);
             if s < xfade {
                 if let Some(ref tail) = prev_tail {
                     let t = s as f32 / xfade as f32;
@@ -770,8 +902,8 @@ fn render_latent_walk_with_matrix_wav(
 
         if xfade > 0 {
             let mut tail = vec![0.0_f32; xfade];
-            let copy_n = len.min(xfade);
-            tail[..copy_n].copy_from_slice(&seg[len - copy_n..len]);
+            let copy_n = len.min(xfade).min(seg.len());
+            tail[..copy_n].copy_from_slice(&seg[seg.len() - copy_n..]);
             prev_tail = Some(tail);
         }
     }
@@ -794,7 +926,7 @@ fn render_latent_walk_wav(
     let num_chunks = (total_samples + chunk_len - 1) / chunk_len;
     let mut out = vec![0.0_f32; total_samples];
 
-    let mut m_cur = ae.m_mix.clone();
+    let mut m_base_cur = ae.m_mix.clone();
     let mut prev_tail: Option<Vec<f32>> = None;
 
     for ci in 0..num_chunks {
@@ -818,14 +950,15 @@ fn render_latent_walk_wav(
         if randomize_mix {
             let target = randomize_mix_matrix(&ae.m_mix, rng, mix_rand_scale, mix_blend_eye);
             let alpha = 0.35_f32;
-            for idx in 0..m_cur.len() {
-                m_cur[idx] = ((1.0 - alpha) * m_cur[idx] + alpha * target[idx]).clamp(-1.5, 1.5);
+            for idx in 0..m_base_cur.len() {
+                m_base_cur[idx] =
+                    ((1.0 - alpha) * m_base_cur[idx] + alpha * target[idx]).clamp(-1.5, 1.5);
             }
         }
 
-        let seg = ae.decode_with_mix(&h, &m_cur);
+        let seg = ae.decode_with_hyper_base(&h, &m_base_cur);
         for s in 0..len {
-            let mut val = seg[s];
+            let mut val = seg.get(s).copied().unwrap_or(0.0);
             if s < xfade {
                 if let Some(ref tail) = prev_tail {
                     let t = s as f32 / xfade as f32;
@@ -838,8 +971,8 @@ fn render_latent_walk_wav(
 
         if xfade > 0 {
             let mut tail = vec![0.0_f32; xfade];
-            let copy_n = len.min(xfade);
-            tail[..copy_n].copy_from_slice(&seg[len - copy_n..len]);
+            let copy_n = len.min(xfade).min(seg.len());
+            tail[..copy_n].copy_from_slice(&seg[seg.len() - copy_n..]);
             prev_tail = Some(tail);
         }
     }
@@ -851,16 +984,17 @@ fn refine_latent_cycle_grad(
     ae: &DenseAE,
     h_init: &[f32],
     h_anchor: &[f32],
-    m_mix: &[f32],
+    m_base: &[f32],
     steps: usize,
     lr: f32,
     lambda_anchor: f32,
 ) -> (Vec<f32>, f32) {
     let mut h = h_init.to_vec();
     let mut last_loss = 0.0_f32;
+    let m_dyn_fixed = ae.compute_hyper_mix_from_base(h_anchor, m_base).0;
 
     for _ in 0..steps {
-        let y = ae.decode_with_mix(&h, m_mix);
+        let y = ae.decode_with_mix(&h, &m_dyn_fixed);
         let z = ae.encode_pre_tanh(&y);
 
         let mut h_hat = vec![0.0_f32; LATENT_DIM];
@@ -896,7 +1030,7 @@ fn refine_latent_cycle_grad(
         let mut g_h = vec![0.0_f32; LATENT_DIM];
         for r in 0..LATENT_DIM {
             let ghm = g_hm[r];
-            let row = &m_mix[r * LATENT_DIM..(r + 1) * LATENT_DIM];
+            let row = &m_dyn_fixed[r * LATENT_DIM..(r + 1) * LATENT_DIM];
             for c in 0..LATENT_DIM {
                 g_h[c] += row[c] * ghm;
             }
@@ -921,7 +1055,7 @@ fn render_guided_latent_walk_wav(
     ae: &DenseAE,
     anchors: &[Vec<f32>],
     total_samples: usize,
-    m_fixed: &[f32],
+    m_base: &[f32],
     steps: usize,
     lr: f32,
     lambda_anchor: f32,
@@ -964,7 +1098,7 @@ fn render_guided_latent_walk_wav(
             ae,
             &h_init,
             &h_anchor,
-            m_fixed,
+            m_base,
             steps,
             lr,
             lambda_anchor,
@@ -972,8 +1106,9 @@ fn render_guided_latent_walk_wav(
         loss_sum += loss;
         h_prev = h_opt.clone();
 
-        let seg = ae.decode_with_mix(&h_opt, m_fixed);
-        out[start..start + len].copy_from_slice(&seg[..len]);
+        let seg = ae.decode_with_hyper_base(&h_opt, m_base);
+        let copy_n = len.min(seg.len());
+        out[start..start + copy_n].copy_from_slice(&seg[..copy_n]);
     }
 
     (out, loss_sum / num_chunks.max(1) as f32)
@@ -1078,7 +1213,7 @@ fn load_slices_json(path: &Path, sample_rate: usize) -> io::Result<Vec<(String, 
     if entries.is_empty() {
         return Err(io::Error::new(
             io::ErrorKind::InvalidData,
-            "Keine gueltigen [start, end]-Slices in slices.json gefunden",
+            "No valid [start, end] slices found in slices.json",
         ));
     }
 
@@ -1297,7 +1432,7 @@ fn load_wav_pcm16(path: &Path) -> io::Result<Vec<f32>> {
         }
         pos += 8 + size + (size % 2);
     }
-    Err(io::Error::new(io::ErrorKind::InvalidData, "Kein data-Chunk"))
+    Err(io::Error::new(io::ErrorKind::InvalidData, "Missing data chunk"))
 }
 
 fn encode_wav_pcm16_bytes(sr: u32, samples: &[f32]) -> Vec<u8> {
@@ -1394,13 +1529,14 @@ fn export_random_latent_wavs(
         }
 
         let frac = (k as f32 + 1.0) / (count.max(1) as f32);
-        let m_rand = randomize_mix_matrix(&ae.m_mix, &mut rng, mix_rand_scale * frac, mix_blend_eye);
-        let (m_min, m_max, m_norm) = matrix_stats(&m_rand);
-        let audio = ae.decode_with_mix(&h, &m_rand);
+        let m_base_rand = randomize_mix_matrix(&ae.m_mix, &mut rng, mix_rand_scale * frac, mix_blend_eye);
+        let m_dyn = ae.compute_hyper_mix_from_base(&h, &m_base_rand).0;
+        let (m_min, m_max, m_norm) = matrix_stats(&m_dyn);
+        let audio = ae.decode_with_mix(&h, &m_dyn);
         let filename = format!("latent_rand_{}.wav", k);
         save_wav_pcm16(Path::new(&filename), SAMPLE_RATE as u32, &audio)?;
         println!(
-            "Geschrieben: {} | h[0..4] = [{:+.3}, {:+.3}, {:+.3}, {:+.3}] | mix=[{:+.2}, {:+.2}] norm={:.2}",
+            "Wrote: {} | h[0..4] = [{:+.3}, {:+.3}, {:+.3}, {:+.3}] | mix=[{:+.2}, {:+.2}] norm={:.2}",
             filename, h[0], h[1], h[2], h[3], m_min, m_max, m_norm
         );
     }
@@ -1416,8 +1552,6 @@ fn exp_anneal(start_val: f32, min_ratio: f32, progress: f32) -> f32 {
     }
     start_val * (min_val / start_val).powf(p)
 }
-
-// ---------------- JSON-Helfer (ohne externe Crates) ----------------
 
 fn json_escape(s: &str) -> String {
     let mut out = String::with_capacity(s.len() + 8);
@@ -1452,7 +1586,7 @@ fn fmt_f32_vec(v: &[f32]) -> String {
     s
 }
 
-fn fmt_matrix_16x16(m: &[f32]) -> String {
+fn fmt_matrix_latent(m: &[f32]) -> String {
     let mut s = String::from("[");
     for r in 0..LATENT_DIM {
         if r > 0 {
@@ -1568,6 +1702,64 @@ fn find_f32_key(body: &str, key: &str) -> Option<f32> {
     num_str.parse::<f32>().ok()
 }
 
+#[derive(Clone, Copy)]
+enum NormalizeOption {
+    Off,
+    Peak(f32),
+}
+
+fn parse_normalize_option(body: &str) -> NormalizeOption {
+    if let Some(b) = find_bool_key(body, "normalize") {
+        return if b {
+            NormalizeOption::Peak(PERM_TARGET_PEAK)
+        } else {
+            NormalizeOption::Off
+        };
+    }
+    if let Some(v) = find_f32_key(body, "normalize") {
+        if v.is_finite() && v > 0.0 {
+            return NormalizeOption::Peak(v.clamp(1e-4, 1.0));
+        }
+    }
+    NormalizeOption::Off
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum MorphCurve {
+    Linear,
+    Smoothstep,
+}
+
+fn parse_morph_curve(body: &str) -> MorphCurve {
+    for key in ["morph_curve", "curve", "walk_curve"] {
+        let needle = format!("\"{}\"", key);
+        if let Some(idx) = body.find(&needle) {
+            let rest = &body[idx + needle.len()..];
+            if let Some(colon) = rest.find(':') {
+                let after = rest[colon + 1..].trim_start();
+                if let Some(q1) = after.find('"') {
+                    let inner = &after[q1 + 1..];
+                    if let Some(q2) = inner.find('"') {
+                        if inner[..q2].eq_ignore_ascii_case("smoothstep") {
+                            return MorphCurve::Smoothstep;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    MorphCurve::Linear
+}
+
+#[inline]
+fn apply_morph_curve(t: f32, curve: MorphCurve) -> f32 {
+    let t = t.clamp(0.0, 1.0);
+    match curve {
+        MorphCurve::Linear => t,
+        MorphCurve::Smoothstep => t * t * (3.0 - 2.0 * t),
+    }
+}
+
 struct GenerateStep {
     latent: Vec<f32>,
     m_mix: Option<Vec<f32>>,
@@ -1577,10 +1769,12 @@ struct GenerateStep {
 
 struct GenerateRequest {
     steps: Vec<GenerateStep>,
-    duration_sec: Option<f32>,
+    fade_sec: Option<f32>,
     chunk_samples: usize,
     xfade_samples: usize,
-    normalize_peak_target: Option<f32>,
+    walk_slices: usize,
+    morph_curve: MorphCurve,
+    normalize: NormalizeOption,
 }
 
 fn parse_steps_array(body: &str, key: &str, default_mix: &[f32]) -> Result<Vec<GenerateStep>, String> {
@@ -1624,16 +1818,16 @@ fn parse_steps_array(body: &str, key: &str, default_mix: &[f32]) -> Result<Vec<G
                         if let Some(s) = obj_start.take() {
                             let obj_str = &body[s..=i];
                             let latent = find_key_array(obj_str, "latent")
-                                .ok_or_else(|| "Step fehlt 'latent'".to_string())?;
+                                .ok_or_else(|| "Step is missing 'latent'".to_string())?;
                             if latent.len() != LATENT_DIM {
                                 return Err(format!(
-                                    "latent muss Laenge {} haben, hat {}",
+                                    "latent must have length {}, got {}",
                                     LATENT_DIM,
                                     latent.len()
                                 ));
                             }
                             let m_mix = find_key_array(obj_str, "m_mix").map(|m| {
-                                if m.len() == LATENT_DIM * LATENT_DIM {
+                                if m.len() == MIX_LEN {
                                     m
                                 } else {
                                     default_mix.to_vec()
@@ -1667,11 +1861,15 @@ fn parse_generate_request(body: &str, default_mix: &[f32]) -> Result<GenerateReq
         .unwrap_or(WALK_CHUNK_SAMPLES)
         .clamp(64, SAMPLE_RATE * 10);
     let xfade_samples = find_usize_key(body, "xfade_samples").unwrap_or(WALK_XFADE_SAMPLES);
-    let duration_sec = find_f32_key(body, "duration_sec").filter(|v| v.is_finite() && *v > 0.0);
-    let normalize_peak_target = match find_bool_key(body, "normalize") {
-        Some(true) => Some(PERM_TARGET_PEAK),
-        _ => None,
-    };
+    let fade_sec = find_f32_key(body, "fade_sec")
+        .or_else(|| find_f32_key(body, "morph_fade_sec"))
+        .filter(|v| v.is_finite() && *v >= 0.0);
+    let walk_slices = find_usize_key(body, "walk_slices")
+        .or_else(|| find_usize_key(body, "slices_count"))
+        .unwrap_or(1)
+        .clamp(1, 64);
+    let morph_curve = parse_morph_curve(body);
+    let normalize = parse_normalize_option(body);
 
     let mut steps = parse_steps_array(body, "chunk_walk", default_mix)?;
     if steps.is_empty() {
@@ -1680,16 +1878,16 @@ fn parse_generate_request(body: &str, default_mix: &[f32]) -> Result<GenerateReq
 
     if steps.is_empty() {
         let latent = find_key_array(body, "latent")
-            .ok_or_else(|| "Kein gueltiges 'chunk_walk', 'steps' oder 'latent' im JSON gefunden".to_string())?;
+            .ok_or_else(|| "No valid 'chunk_walk', 'steps', or 'latent' found in JSON".to_string())?;
         if latent.len() != LATENT_DIM {
             return Err(format!(
-                "latent muss Laenge {} haben, hat {}",
+                "latent must have length {}, got {}",
                 LATENT_DIM,
                 latent.len()
             ));
         }
         let m_mix = find_key_array(body, "m_mix").map(|m| {
-            if m.len() == LATENT_DIM * LATENT_DIM {
+            if m.len() == MIX_LEN {
                 m
             } else {
                 default_mix.to_vec()
@@ -1698,18 +1896,167 @@ fn parse_generate_request(body: &str, default_mix: &[f32]) -> Result<GenerateReq
         steps.push(GenerateStep {
             latent,
             m_mix,
-            duration_sec,
+            duration_sec: None,
             at_sec: Some(0.0),
         });
     }
 
     Ok(GenerateRequest {
         steps,
-        duration_sec,
+        fade_sec,
         chunk_samples,
         xfade_samples,
-        normalize_peak_target,
+        walk_slices,
+        morph_curve,
+        normalize,
     })
+}
+
+fn lerp_vec(a: &[f32], b: &[f32], t: f32) -> Vec<f32> {
+    let n = a.len().max(b.len());
+    let mut out = vec![0.0_f32; n];
+    for i in 0..n {
+        let va = a.get(i).copied().unwrap_or(0.0);
+        let vb = b.get(i).copied().unwrap_or(0.0);
+        out[i] = (1.0 - t) * va + t * vb;
+    }
+    out
+}
+
+fn step_timeline_positions(steps: &[GenerateStep], total_target: usize) -> Vec<usize> {
+    if steps.len() <= 1 || total_target <= 1 {
+        return vec![0; steps.len().max(1)];
+    }
+
+    let max_idx = (total_target - 1) as f32;
+    let has_at = steps.iter().any(|s| s.at_sec.is_some());
+
+    if has_at {
+        let mut last_t = 0.0_f32;
+        let times: Vec<f32> = steps
+            .iter()
+            .enumerate()
+            .map(|(i, s)| {
+                let t = s.at_sec.unwrap_or_else(|| {
+                    if i == 0 {
+                        0.0
+                    } else {
+                        last_t + s.duration_sec.unwrap_or(1.0)
+                    }
+                });
+                last_t = t.max(last_t);
+                last_t
+            })
+            .collect();
+        let max_t = times.last().copied().unwrap_or(0.0);
+        if max_t > 1e-6 {
+            return times
+                .into_iter()
+                .map(|t| ((t / max_t) * max_idx).round() as usize)
+                .collect();
+        }
+    }
+
+    let weights: Vec<f32> = steps
+        .iter()
+        .take(steps.len() - 1)
+        .map(|s| s.duration_sec.unwrap_or(1.0).max(1e-4))
+        .collect();
+    let w_sum: f32 = weights.iter().sum::<f32>().max(1e-4);
+
+    let mut pos_list = Vec::with_capacity(steps.len());
+    let mut acc = 0.0_f32;
+    pos_list.push(0);
+    for w in weights {
+        acc += w / w_sum;
+        pos_list.push((acc * max_idx).round() as usize);
+    }
+    pos_list
+}
+
+fn sample_step_lerp(
+    ae: &DenseAE,
+    steps: &[GenerateStep],
+    step_pos: &[usize],
+    sample_idx: usize,
+    curve: MorphCurve,
+) -> (Vec<f32>, Vec<f32>) {
+    if steps.len() <= 1 {
+        let s = &steps[0];
+        return (
+            s.latent.clone(),
+            s.m_mix.clone().unwrap_or_else(|| ae.m_mix.clone()),
+        );
+    }
+
+    let mut seg_idx = 0usize;
+    for i in 0..steps.len() - 1 {
+        if sample_idx >= step_pos[i] {
+            seg_idx = i;
+        }
+    }
+    seg_idx = seg_idx.min(steps.len() - 2);
+
+    let p0 = step_pos[seg_idx];
+    let p1 = step_pos[seg_idx + 1].max(p0 + 1);
+    let raw_t = (sample_idx.saturating_sub(p0)) as f32 / (p1 - p0) as f32;
+    let local_t = apply_morph_curve(raw_t, curve);
+
+    let sa = &steps[seg_idx];
+    let sb = &steps[seg_idx + 1];
+
+    let h = lerp_vec(&sa.latent, &sb.latent, local_t);
+    let ma = sa.m_mix.as_deref().unwrap_or(&ae.m_mix);
+    let mb = sb.m_mix.as_deref().unwrap_or(&ae.m_mix);
+    let m = lerp_vec(ma, mb, local_t);
+    (h, m)
+}
+
+fn latent_delta(a: &[f32], b: &[f32]) -> f32 {
+    let n = a.len().max(b.len()).max(1);
+    let sum2: f32 = (0..n)
+        .map(|i| {
+            let d = a.get(i).copied().unwrap_or(0.0) - b.get(i).copied().unwrap_or(0.0);
+            d * d
+        })
+        .sum();
+    (sum2 / n as f32).sqrt()
+}
+
+fn morph_window_params(
+    req: &GenerateRequest,
+    slice_len: usize,
+    h_prev: &[f32],
+    h_cur: &[f32],
+    h_next: &[f32],
+) -> (usize, usize, usize) {
+    let sr = SAMPLE_RATE as f32;
+    let base_seg = req.chunk_samples.clamp(256, slice_len);
+    let min_seg = (slice_len / 16).max(256).min(base_seg);
+    let max_seg = slice_len;
+
+    let speed = (0.5 * (latent_delta(h_prev, h_cur) + latent_delta(h_cur, h_next)) * 4.0)
+        .clamp(0.0, 1.0);
+
+    let seg_len = ((max_seg as f32) * (1.0 - 0.65 * speed) + (min_seg as f32) * (0.65 * speed))
+        .round()
+        .clamp(min_seg as f32, max_seg as f32) as usize;
+
+    let ov = if req.xfade_samples > 0 {
+        req.xfade_samples.min(seg_len / 2)
+    } else if let Some(f) = req.fade_sec {
+        ((f * sr).round() as usize).clamp(64, seg_len / 2)
+    } else {
+        let ratio = 0.25 + 0.25 * speed;
+        ((seg_len as f32) * ratio).round() as usize
+    }
+    .clamp(64, (seg_len / 2).max(64));
+
+    let hop = ((seg_len.saturating_sub(ov)) as f32 * (1.0 - 0.35 * speed))
+        .round()
+        .clamp(64.0, seg_len.saturating_sub(1).max(64) as f32) as usize;
+
+    (seg_len, ov, hop)
 }
 
 fn render_steps_wav(
@@ -1718,121 +2065,78 @@ fn render_steps_wav(
     slice_latents: &[Vec<f32>],
     slice_rms: &[f32],
 ) -> (Vec<f32>, f32, f32) {
-    let sr = SAMPLE_RATE as f32;
-    let total_sec = req.duration_sec.unwrap_or_else(|| {
-        let sum_dur: f32 = req.steps.iter().filter_map(|s| s.duration_sec).sum();
-        if sum_dur > 0.0 {
-            sum_dur
-        } else {
-            (ae.dim.max(1) as f32) / sr
-        }
-    });
-    let total_samples = ((total_sec * sr).round() as usize).max(1);
+    let slice_len = ae.dim.max(1);
+    let walk_slices = req.walk_slices.max(1);
+    let total_target = slice_len * walk_slices;
+    let step_pos = step_timeline_positions(&req.steps, total_target);
 
-    if req.steps.len() == 1 {
-        let st = &req.steps[0];
-        let mix = st.m_mix.as_deref().unwrap_or(&ae.m_mix);
-        let mut base = ae.decode_with_mix(&st.latent, mix);
-        apply_dip_rms_compensation(&mut base, &st.latent, slice_latents, slice_rms);
-        let mut out = vec![0.0_f32; total_samples];
-        for i in 0..total_samples {
-            out[i] = base[i % base.len()];
-        }
-        let (peak, gain) = if let Some(target) = req.normalize_peak_target {
-            normalize_peak(&mut out, target)
-        } else {
-            (out.iter().fold(0.0_f32, |m, &v| m.max(v.abs())), 1.0_f32)
-        };
-        return (out, peak, gain);
-    }
+    let mut out = vec![0.0_f32; total_target + slice_len];
+    let mut norm_win = vec![0.0_f32; total_target + slice_len];
 
-    let n = req.steps.len();
-    let mut times = vec![0.0_f32; n];
-    if req.steps.iter().all(|s| s.at_sec.is_some()) {
-        for (i, s) in req.steps.iter().enumerate() {
-            times[i] = s.at_sec.unwrap().max(0.0);
-        }
-    } else {
-        let weights: Vec<f32> = req
-            .steps
-            .iter()
-            .map(|s| s.duration_sec.unwrap_or(1.0).max(1e-4))
-            .collect();
-        let w_sum: f32 = weights.iter().sum();
-        let mut acc = 0.0_f32;
+    let mut pos = 0usize;
+    let mut guard = 0usize;
+    let max_iters = (total_target / 32).max(16) + 16;
+
+    while pos < total_target && guard < max_iters {
+        guard += 1;
+
+        let look_back = pos.saturating_sub(SAMPLE_RATE / 4);
+        let look_ahead = (pos + SAMPLE_RATE / 4).min(total_target.saturating_sub(1));
+
+        let (h_prev, _) = sample_step_lerp(ae, &req.steps, &step_pos, look_back, req.morph_curve);
+        let (h_cur, m_base) = sample_step_lerp(ae, &req.steps, &step_pos, pos, req.morph_curve);
+        let (h_next, _) = sample_step_lerp(ae, &req.steps, &step_pos, look_ahead, req.morph_curve);
+
+        let (seg_len, ov, hop) = morph_window_params(req, slice_len, &h_prev, &h_cur, &h_next);
+        let seg = ae.decode_with_hyper_base(&h_cur, &m_base);
+        let n = seg.len().min(seg_len).min(out.len().saturating_sub(pos));
+
+        let ref_rms = target_rms_for_latent(&h_cur, slice_latents, slice_rms);
+        let mut seg_energy = 0.0_f64;
         for i in 0..n {
-            times[i] = (acc / w_sum) * total_sec;
-            acc += weights[i];
+            let v = seg[i] as f64;
+            seg_energy += v * v;
         }
-    }
-
-    let mixes: Vec<Vec<f32>> = req
-        .steps
-        .iter()
-        .map(|s| s.m_mix.clone().unwrap_or_else(|| ae.m_mix.clone()))
-        .collect();
-
-    let chunk_len = req.chunk_samples.max(1);
-    let xfade = req.xfade_samples.min(chunk_len / 2);
-    let num_chunks = (total_samples + chunk_len - 1) / chunk_len;
-    let mut out = vec![0.0_f32; total_samples];
-    let mut prev_tail: Option<Vec<f32>> = None;
-
-    for ci in 0..num_chunks {
-        let start = ci * chunk_len;
-        let len = (total_samples - start).min(chunk_len);
-        let t_sec = (start as f32) / sr;
-
-        let mut i0 = 0usize;
-        for i in 0..n {
-            if times[i] <= t_sec {
-                i0 = i;
-            }
-        }
-        let i1 = (i0 + 1).min(n - 1);
-        let frac = if i0 == i1 {
-            0.0
-        } else {
-            let span = (times[i1] - times[i0]).max(1e-6);
-            ((t_sec - times[i0]) / span).clamp(0.0, 1.0)
+        let seg_rms = (seg_energy / n.max(1) as f64).sqrt() as f32;
+        let seg_gain = match ref_rms {
+            Some(r) if r > 1e-8 && seg_rms > 1e-8 => (r / seg_rms).clamp(0.25, 4.0),
+            _ => 1.0,
         };
 
-        let mut h = vec![0.0_f32; LATENT_DIM];
-        for j in 0..LATENT_DIM {
-            h[j] = (1.0 - frac) * req.steps[i0].latent[j] + frac * req.steps[i1].latent[j];
+        for i in 0..n {
+            let w = if ov > 0 && i < ov {
+                let x = i as f32 / ov as f32;
+                (0.5 * std::f32::consts::PI * x).sin()
+            } else if ov > 0 && i >= n - ov {
+                let x = (n - i) as f32 / ov as f32;
+                (0.5 * std::f32::consts::PI * x).sin()
+            } else {
+                1.0
+            };
+            let idx = pos + i;
+            out[idx] += (seg[i] * seg_gain) * w;
+            norm_win[idx] += w * w;
         }
 
-        let mut m_cur = vec![0.0_f32; LATENT_DIM * LATENT_DIM];
-        for k in 0..m_cur.len() {
-            m_cur[k] = (1.0 - frac) * mixes[i0][k] + frac * mixes[i1][k];
-        }
+        pos += hop.max(1);
+    }
 
-        let mut seg = ae.decode_with_mix(&h, &m_cur);
-        apply_dip_rms_compensation(&mut seg, &h, slice_latents, slice_rms);
-        for s in 0..len {
-            let mut val = seg[s % seg.len()];
-            if s < xfade {
-                if let Some(ref tail) = prev_tail {
-                    let t = s as f32 / xfade as f32;
-                    let w_new = 0.5 - 0.5 * (std::f32::consts::PI * t).cos();
-                    val = (1.0 - w_new) * tail[s] + w_new * val;
-                }
-            }
-            out[start + s] = val;
-        }
-
-        if xfade > 0 {
-            let mut tail = vec![0.0_f32; xfade];
-            let copy_n = len.min(xfade);
-            tail[..copy_n].copy_from_slice(&seg[seg.len().saturating_sub(copy_n)..]);
-            prev_tail = Some(tail);
+    let final_len = total_target.min(out.len());
+    out.truncate(final_len);
+    for i in 0..final_len {
+        if norm_win[i] > 1e-4 {
+            out[i] /= norm_win[i].sqrt();
         }
     }
 
-    let (peak, gain) = if let Some(target) = req.normalize_peak_target {
-        normalize_peak(&mut out, target)
-    } else {
-        (out.iter().fold(0.0_f32, |m, &v| m.max(v.abs())), 1.0_f32)
+    let mut gain = 1.0_f32;
+    let peak = match req.normalize {
+        NormalizeOption::Peak(max_peak) => {
+            let (p, lim_gain) = limit_peak_if_needed(&mut out, max_peak);
+            gain *= lim_gain;
+            p.min(max_peak)
+        }
+        NormalizeOption::Off => out.iter().fold(0.0_f32, |m, &v| m.max(v.abs())),
     };
     (out, peak, gain)
 }
@@ -1844,8 +2148,6 @@ fn resolve_neuroloop_html_path() -> PathBuf {
     }
     Path::new(env!("CARGO_MANIFEST_DIR")).join("neuroloop.html")
 }
-
-// ---------------- HTTP-Server ----------------
 
 fn write_http_response(
     stream: &mut TcpStream,
@@ -1931,7 +2233,7 @@ fn handle_client(mut stream: TcpStream, state: Arc<ServerState>) {
                 }
                 Err(e) => {
                     let msg = format!(
-                        "{{\"error\":\"neuroloop.html nicht lesbar ({}): {}\"}}",
+                        "{{\"error\":\"unable to read neuroloop.html ({}): {}\"}}",
                         state.neuroloop_html_path.display(),
                         e
                     );
@@ -1977,19 +2279,19 @@ fn handle_client(mut stream: TcpStream, state: Arc<ServerState>) {
                 let name = state
                     .slice_names
                     .get(i)
-                    .cloned()
-                    .unwrap_or_else(|| format!("slice_{}", i));
+                    .map(String::as_str)
+                    .unwrap_or("slice");
                 items.push(format!(
                     "{{\"name\":{},\"latent\":{},\"latent_mixed\":{}}}",
-                    json_escape(&name),
+                    json_escape(name),
                     fmt_f32_vec(h),
                     fmt_f32_vec(&h_mixed)
                 ));
             }
             let json = format!(
-                "{{\"latent_dim\":{},\"jitter\":false,\"m_mix\":{},\"slices\":[{}]}}",
+                "{{\"latent_dim\":{},\"jitter\":false,\"hyper_mix\":true,\"m_mix\":{},\"slices\":[{}]}}",
                 LATENT_DIM,
-                fmt_matrix_16x16(&state.ae.m_mix),
+                fmt_matrix_latent(&state.ae.m_mix),
                 items.join(",")
             );
             let _ = write_http_response(
@@ -2004,6 +2306,7 @@ fn handle_client(mut stream: TcpStream, state: Arc<ServerState>) {
             let body_str = String::from_utf8_lossy(body_bytes);
             match parse_generate_request(&body_str, &state.ae.m_mix) {
                 Ok(req) => {
+                    let walk_slices = req.walk_slices;
                     let (samples, peak, gain) = render_steps_wav(
                         &state.ae,
                         &req,
@@ -2012,8 +2315,8 @@ fn handle_client(mut stream: TcpStream, state: Arc<ServerState>) {
                     );
                     let wav_bytes = encode_wav_pcm16_bytes(SAMPLE_RATE as u32, &samples);
                     let extra = format!(
-                        "X-Sample-Rate: {}\r\nX-Peak: {:.4}\r\nX-Gain: {:.4}\r\n",
-                        SAMPLE_RATE, peak, gain
+                        "X-Sample-Rate: {}\r\nX-Peak: {:.4}\r\nX-Gain: {:.4}\r\nX-Walk-Slices: {}\r\n",
+                        SAMPLE_RATE, peak, gain, walk_slices
                     );
                     let _ = write_http_response(
                         &mut stream,
@@ -2088,7 +2391,7 @@ fn handle_client(mut stream: TcpStream, state: Arc<ServerState>) {
 fn run_http_server(bind_addr: &str, state: Arc<ServerState>) -> io::Result<()> {
     let listener = TcpListener::bind(bind_addr)?;
     println!(
-        "HTTP-Server laeuft auf http://{} (UI: {})",
+        "HTTP server listening on http://{} (UI: {})",
         bind_addr,
         state.neuroloop_html_path.display()
     );
@@ -2098,7 +2401,7 @@ fn run_http_server(bind_addr: &str, state: Arc<ServerState>) -> io::Result<()> {
                 let st = Arc::clone(&state);
                 std::thread::spawn(move || handle_client(stream, st));
             }
-            Err(e) => eprintln!("Accept-Fehler: {}", e),
+            Err(e) => eprintln!("Accept error: {}", e),
         }
     }
     Ok(())
@@ -2156,13 +2459,13 @@ fn main() {
         .unwrap_or(0.15_f32)
         .clamp(0.0_f32, 1.0_f32);
 
-    let song_wav_bytes = std::fs::read(wav_path).expect("Original-WAV lesen fehlgeschlagen");
-    let audio = load_wav_pcm16(Path::new(wav_path)).expect("WAV laden fehlgeschlagen");
+    let song_wav_bytes = std::fs::read(wav_path).expect("Failed to read source WAV");
+    let audio = load_wav_pcm16(Path::new(wav_path)).expect("Failed to load WAV");
 
     let (entries, slices_json_raw) = if Path::new(&slices_path).exists() {
         let raw = std::fs::read_to_string(&slices_path).unwrap_or_else(|_| "{}".to_string());
         let parsed = load_slices_json(Path::new(&slices_path), SAMPLE_RATE)
-            .expect("slices.json laden fehlgeschlagen");
+            .expect("Failed to load slices.json");
         (parsed, raw)
     } else {
         let fallback: Vec<(String, SliceSpec)> = (0..3)
@@ -2214,7 +2517,7 @@ fn main() {
             } else {
                 slice_active_lens.push(slice_dim);
                 println!(
-                    "Slice {}: start={} ausserhalb des WAVs (Null-Padding)",
+                    "Slice {}: start={} outside WAV bounds (zero-padded)",
                     name, spec.start_sample
                 );
             }
@@ -2237,14 +2540,14 @@ fn main() {
             Ok(w) => {
                 ae.restore(&w);
                 println!(
-                    "Geladen: {} (dim={}, latent={}) -> Training wird uebersprungen",
+                    "Loaded: {} (dim={}, latent={}) -> skipping training",
                     WEIGHTS_FILE, slice_dim, LATENT_DIM
                 );
                 true
             }
             Err(e) => {
                 eprintln!(
-                    "Warnung: {} konnte nicht geladen werden ({}) -> starte Training neu",
+                    "Warning: could not load {} ({}) -> restarting training",
                     WEIGHTS_FILE, e
                 );
                 false
@@ -2264,10 +2567,13 @@ fn main() {
         let anneal_start_ep = ((epochs as f32) * anneal_start_frac).round() as usize;
 
         println!(
-            "Full-Batch: {} ({:.2}s) -> {} tanh -> mix(16x16) -> {} | slices={} | seed=0x{:016X} epochs={} (anneal@{}) lr_enc={:.1e} lr_dec={:.1e} jitter(p={:.2}, s={:.3}) lambda_h2={:.1e} pull={:.3} z2={:.3} mix_reg={:.1e} mix_rand={:.3} blend_I={:.2} enc_init={:.2} rms={:.3}",
+            "Full-Batch: {} ({:.2}s) -> {} tanh -> hyper-mix({}x{}, scale={:.2}) -> {} | slices={} | seed=0x{:016X} epochs={} (anneal@{}) lr_enc={:.1e} lr_dec={:.1e} jitter(p={:.2}, s={:.3}) lambda_h2={:.1e} pull={:.3} z2={:.3} mix_reg={:.1e} mix_rand={:.3} blend_I={:.2} enc_init={:.2} rms={:.3}",
             slice_dim,
             slice_dim as f64 / SAMPLE_RATE as f64,
             LATENT_DIM,
+            LATENT_DIM,
+            LATENT_DIM,
+            HYPER_MIX_SCALE,
             slice_dim,
             slices.len(),
             BEST_SEED,
@@ -2300,11 +2606,11 @@ fn main() {
             let cur_pull = exp_anneal(lambda_overlap, 0.01, progress);
             let cur_z2 = exp_anneal(lambda_z2, 0.01, progress);
             let cur_jitter = exp_anneal(jitter_scale, 0.1, progress);
-            let cur_h2 = exp_anneal(lambda_h2, 0.05, progress);
             let cur_lr_enc = exp_anneal(lr_enc, 0.5, progress);
             let cur_lr_dec = exp_anneal(lr_dec, 0.5, progress);
             let cur_lr_mix = cur_lr_enc * 0.25;
             let cur_mix_reg = exp_anneal(lambda_mix, 0.1, progress);
+            let cur_h2 = exp_anneal(lambda_h2, 0.05, progress);
 
             let (mse, h2_mean, pull_mean, max_abs_z) = ae.train_full_batch(
                 &batch,
@@ -2345,8 +2651,8 @@ fn main() {
             if ep % SAVE_EVERY_EPOCHS == 0 {
                 let snap = ae.snapshot();
                 save_weights_bin(weights_path, slice_dim, &snap)
-                    .expect("weights.bin Checkpoint fehlgeschlagen");
-                println!("Checkpoint gespeichert: {} @ ep {}", WEIGHTS_FILE, ep);
+                    .expect("Failed to save weights.bin checkpoint");
+                println!("Saved checkpoint: {} @ ep {}", WEIGHTS_FILE, ep);
             }
 
             if ep == 1 || ep == 10 || ep % 25 == 0 || ep == epochs {
@@ -2369,18 +2675,19 @@ fn main() {
         if let Some(ref snap) = best_snap {
             ae.restore(snap);
             save_weights_bin(weights_path, slice_dim, snap)
-                .expect("weights.bin Best-Checkpoint fehlgeschlagen");
+                .expect("Failed to save best weights.bin checkpoint");
             println!(
-                "Best Checkpoint @ ep {} | mse {:.4e} | sat_ratio {:.3} | score {:.4e} -> {}",
+                "Best checkpoint @ ep {} | mse {:.4e} | sat_ratio {:.3} | score {:.4e} -> {}",
                 best_ep, best_mse, best_sat_ratio, best_score, WEIGHTS_FILE
             );
         }
     }
 
     let (m_min, m_max, m_norm) = matrix_stats(&ae.m_mix);
+    let (h_min, h_max, h_norm) = matrix_stats(&ae.w_hyper);
     println!(
-        "m_mix stats: min={:+.3} max={:+.3} frob_norm={:.3}",
-        m_min, m_max, m_norm
+        "m_mix stats: min={:+.3} max={:+.3} frob_norm={:.3} | w_hyper stats: min={:+.3} max={:+.3} frob_norm={:.3}",
+        m_min, m_max, m_norm, h_min, h_max, h_norm
     );
 
     let mut latents = Vec::with_capacity(slices.len());
@@ -2404,11 +2711,11 @@ fn main() {
     }
 
     save_wav_pcm16(Path::new("out0.wav"), SAMPLE_RATE as u32, &recon0)
-        .expect("out0.wav fehlgeschlagen");
+        .expect("Failed to write out0.wav");
     save_latent_3d_points_bmp(Path::new(LATENT_BMP), &latents)
-        .expect("latent_3d.bmp fehlgeschlagen");
+        .expect("Failed to write latent_3d.bmp");
     export_random_latent_wavs(&ae, &latents, RAND_WAV_COUNT, mix_rand_scale, mix_blend_eye)
-        .expect("Zufalls-Latent-WAVs fehlgeschlagen");
+        .expect("Failed to export random latent WAVs");
 
     let walk_samples = SAMPLE_RATE * 7;
     let mut walk_rng = BEST_SEED ^ 0x517C_C1B7_2722_0A95;
@@ -2424,10 +2731,10 @@ fn main() {
         0.0,
     );
     save_wav_pcm16(Path::new("latent_walk_a.wav"), SAMPLE_RATE as u32, &walk_a)
-        .expect("latent_walk_a.wav fehlgeschlagen");
+        .expect("Failed to write latent_walk_a.wav");
 
     export_col_swap_walk_test(&ae, &anchors, &walk_a, walk_samples)
-        .expect("Col-Swap-Walk fehlgeschlagen");
+        .expect("Failed to run col-swap walk test");
 
     let walk_b = render_latent_walk_wav(
         &ae,
@@ -2439,7 +2746,7 @@ fn main() {
         mix_blend_eye,
     );
     save_wav_pcm16(Path::new("latent_walk_b.wav"), SAMPLE_RATE as u32, &walk_b)
-        .expect("latent_walk_b.wav fehlgeschlagen");
+        .expect("Failed to write latent_walk_b.wav");
 
     let (walk_grad, mean_grad_loss) =
         render_guided_latent_walk_wav(&ae, &anchors, walk_samples, &ae.m_mix, 6, 0.08, 0.15);
@@ -2448,11 +2755,11 @@ fn main() {
         SAMPLE_RATE as u32,
         &walk_grad,
     )
-    .expect("latent_walk_grad.wav fehlgeschlagen");
+    .expect("Failed to write latent_walk_grad.wav");
     println!("Grad-Walk: mean_loss={:.6}", mean_grad_loss);
 
     println!(
-        "Geschrieben: out0.wav, {}, {}, {}x latent_rand_*.wav, latent_walk_a.wav, latent_walk_perm_cols.wav, latent_walk_perm_diff.wav, latent_walk_b.wav und latent_walk_grad.wav",
+        "Wrote: out0.wav, {}, {}, {}x latent_rand_*.wav, latent_walk_a.wav, latent_walk_perm_cols.wav, latent_walk_perm_diff.wav, latent_walk_b.wav, and latent_walk_grad.wav",
         WEIGHTS_FILE, LATENT_BMP, RAND_WAV_COUNT
     );
 
@@ -2486,6 +2793,6 @@ fn main() {
             slice_rms,
             train_report: report,
         });
-        run_http_server(&addr, state).expect("HTTP-Server fehlgeschlagen");
+        run_http_server(&addr, state).expect("HTTP server failed");
     }
 }

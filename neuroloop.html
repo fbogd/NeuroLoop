@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="de">
+<html lang="en">
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
@@ -115,6 +115,24 @@
       gap: 8px;
     }
 
+    .auto-yaw-toggle {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      line-height: 1.2;
+      cursor: pointer;
+      user-select: none;
+    }
+
+    .auto-yaw-toggle input[type="checkbox"] {
+      margin: 0;
+      width: 15px;
+      height: 15px;
+      flex-shrink: 0;
+      accent-color: var(--cyan);
+      cursor: pointer;
+    }
+
     button {
       background: var(--tile-bg);
       color: var(--text);
@@ -157,6 +175,12 @@
       box-shadow: 0 0 16px rgba(255, 46, 166, 0.35);
     }
 
+    button.primary.playing {
+      background: rgba(255, 46, 166, 0.28);
+      border-color: var(--cyan);
+      box-shadow: 0 0 16px rgba(255, 46, 166, 0.4);
+    }
+
     .matrix-box {
       display: flex;
       flex-direction: column;
@@ -177,6 +201,22 @@
       font-size: 12px;
       cursor: pointer;
       user-select: none;
+    }
+
+    .matrix-swap-inputs {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      font-size: 11px;
+      color: var(--muted);
+      font-variant-numeric: tabular-nums;
+    }
+
+    .matrix-swap-inputs input[type="number"] {
+      width: 46px;
+      padding: 3px 5px;
+      font-size: 11px;
+      text-align: center;
     }
 
     .matrix-toggle-btn {
@@ -277,7 +317,7 @@
 
     .walk-row {
       display: grid;
-      grid-template-columns: auto 110px 1fr auto auto;
+      grid-template-columns: auto minmax(110px, 138px) 1fr auto auto;
       gap: 8px;
       align-items: center;
       padding: 7px 10px;
@@ -286,6 +326,36 @@
       border-radius: 6px;
       font-size: 12px;
       font-variant-numeric: tabular-nums;
+    }
+
+    .walk-title {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      white-space: nowrap;
+    }
+
+    .walk-anchor-badge {
+      font-size: 10px;
+      font-weight: 600;
+      padding: 1px 6px;
+      border-radius: 999px;
+      color: var(--cyan);
+      background: rgba(24, 242, 255, 0.12);
+      border: 1px solid rgba(24, 242, 255, 0.35);
+    }
+
+    .walk-anchor-badge.end {
+      color: var(--magenta);
+      background: rgba(255, 46, 166, 0.12);
+      border-color: rgba(255, 46, 166, 0.38);
+    }
+
+    .walk-anchor-spacer {
+      font-size: 11px;
+      color: var(--muted);
+      font-family: ui-monospace, monospace;
+      white-space: nowrap;
     }
 
     .walk-preview {
@@ -331,11 +401,33 @@
       font-family: ui-monospace, monospace;
     }
 
+    .fx-controls {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
     .fx-item input[type="range"] {
+      flex: 1;
       width: 100%;
       accent-color: var(--cyan);
       cursor: pointer;
       margin: 0;
+    }
+
+    .fx-num {
+      width: 68px;
+      padding: 3px 6px;
+      font-size: 11px;
+      text-align: right;
+      font-variant-numeric: tabular-nums;
+    }
+
+    .fx-fade-toggle {
+      flex-shrink: 0;
+      font-size: 11px;
+      color: var(--muted);
+      white-space: nowrap;
     }
 
     .export-footer {
@@ -475,140 +567,11 @@
       border-radius: 0;
     }
 
-    #slice-wave-canvas.cursor-move-sel { cursor: grab; }
-    #slice-wave-canvas.cursor-resize-sel { cursor: ew-resize; }
-    #slice-wave-canvas.cursor-create-sel { cursor: crosshair; }
-
     #slice-spec-canvas {
       min-height: 82px;
       border: 0;
       border-top: 1px solid rgba(24, 242, 255, 0.25);
       border-radius: 0;
-    }
-
-    .pitch-tracks-box {
-      display: flex;
-      flex-direction: column;
-      gap: 10px;
-      padding: 12px;
-      background: var(--plot-bg);
-      border: 1px solid var(--border);
-      border-radius: 8px;
-    }
-
-    .pitch-tracks-head {
-      display: flex;
-      flex-wrap: wrap;
-      align-items: center;
-      justify-content: space-between;
-      gap: 8px;
-    }
-
-    .pitch-tracks-head h3 {
-      margin: 0;
-      font-size: 12px;
-      font-weight: 700;
-      letter-spacing: 0.04em;
-      text-transform: uppercase;
-      color: var(--cyan);
-    }
-
-    #pitch-tracks-list {
-      display: flex;
-      flex-direction: column;
-      gap: 12px;
-    }
-
-    .pitch-track-row {
-      display: grid;
-      grid-template-columns: auto minmax(160px, 1fr) auto auto;
-      align-items: center;
-      gap: 10px;
-      padding: 10px 12px;
-      background: var(--tile-bg);
-      border: 1px solid var(--border);
-      border-radius: 8px;
-      font-size: 12px;
-      font-variant-numeric: tabular-nums;
-      cursor: pointer;
-    }
-
-    .pitch-track-row.selected-track {
-      outline: 1.5px solid var(--track-color, var(--cyan));
-      box-shadow: 0 0 14px rgba(24, 242, 255, 0.14);
-    }
-
-    .pitch-track-row.active-track {
-      border-color: var(--track-color, var(--magenta));
-    }
-
-    .pitch-track-left {
-      display: inline-flex;
-      align-items: center;
-      gap: 8px;
-      justify-self: start;
-    }
-
-    button.track-toggle {
-      padding: 4px 9px;
-      font-size: 11px;
-      font-weight: 700;
-      border-radius: 999px;
-      border-color: var(--border);
-      color: var(--muted);
-      background: var(--plot-bg);
-    }
-
-    button.track-toggle.active {
-      border-color: var(--track-color, var(--magenta));
-      color: #ffffff;
-      background: rgba(255, 46, 166, 0.22);
-      box-shadow: 0 0 10px rgba(255, 46, 166, 0.25);
-    }
-
-    .pitch-slider-wrap {
-      display: flex;
-      align-items: center;
-      gap: 8px;
-      width: 100%;
-    }
-
-    .pitch-slider-wrap input[type="range"] {
-      flex: 1;
-      min-width: 100px;
-      accent-color: var(--track-color, var(--magenta));
-      cursor: pointer;
-      margin: 0;
-      touch-action: none;
-    }
-
-    .pitch-track-title {
-      display: inline-flex;
-      align-items: center;
-      gap: 6px;
-      font-weight: 700;
-    }
-
-    .pitch-meta {
-      color: var(--muted);
-      font-family: ui-monospace, monospace;
-      font-size: 11px;
-      white-space: nowrap;
-    }
-
-    .pitch-actions {
-      display: inline-flex;
-      align-items: center;
-      gap: 6px;
-    }
-
-    .empty-tracks-hint {
-      padding: 12px;
-      border: 1px dashed var(--border);
-      border-radius: 8px;
-      color: var(--muted);
-      font-size: 12px;
-      text-align: center;
     }
 
     .clip-pool {
@@ -702,6 +665,23 @@
       gap: 6px;
     }
 
+    button.track-toggle {
+      padding: 4px 9px;
+      font-size: 11px;
+      font-weight: 700;
+      border-radius: 999px;
+      border-color: var(--border);
+      color: var(--muted);
+      background: var(--plot-bg);
+    }
+
+    button.track-toggle.active {
+      border-color: var(--magenta);
+      color: #ffffff;
+      background: rgba(255, 46, 166, 0.22);
+      box-shadow: 0 0 10px rgba(255, 46, 166, 0.25);
+    }
+
     .arr-grid-lane {
       display: grid;
       grid-auto-flow: column;
@@ -782,16 +762,6 @@
       color: #ffe8b8;
     }
 
-    .arr-clip .clip-pitch-badge {
-      flex-shrink: 0;
-      font-size: 9px;
-      padding: 1px 4px;
-      border-radius: 999px;
-      background: rgba(255, 46, 166, 0.24);
-      border: 1px solid var(--magenta);
-      color: #ffffff;
-    }
-
     .arr-clip button {
       flex-shrink: 0;
       padding: 1px 5px;
@@ -829,12 +799,6 @@
       .walk-row { grid-template-columns: 1fr auto; }
     }
 
-    @media (max-width: 820px) {
-      .pitch-track-row { grid-template-columns: 1fr auto; gap: 8px; }
-      .pitch-slider-wrap { grid-column: 1 / -1; }
-      .pitch-meta { white-space: normal; font-size: 10px; }
-    }
-
     .slice-pills {
       display: flex;
       flex-wrap: wrap;
@@ -858,11 +822,6 @@
       border-color: var(--magenta);
       color: #ffffff;
       box-shadow: 0 0 10px rgba(255, 46, 166, 0.28);
-    }
-
-    .pill.generated {
-      border-color: var(--solar);
-      color: #ffe8b8;
     }
 
     .dot {
@@ -903,7 +862,7 @@
       display: flex;
       align-items: flex-end;
       gap: 8px;
-      min-height: 224px;
+      min-height: 268px;
       padding-bottom: 4px;
     }
 
@@ -912,7 +871,7 @@
       flex-direction: column;
       align-items: center;
       gap: 4px;
-      min-width: 34px;
+      min-width: 36px;
       font-size: 10px;
       color: var(--muted);
       font-variant-numeric: tabular-nums;
@@ -927,37 +886,44 @@
 
     .fader-track {
       position: relative;
-      width: 24px;
-      height: 136px;
+      width: 34px;
+      height: 176px;
       display: flex;
       align-items: center;
       justify-content: center;
       border-top: 1px solid rgba(24, 242, 255, 0.35);
       border-bottom: 1px solid rgba(255, 46, 166, 0.35);
       border-radius: 4px;
+      overflow: hidden;
+    }
+
+    .fader-rail {
+      position: relative;
+      width: 24px;
+      height: 124px;
     }
 
     .slice-tick {
       position: absolute;
-      left: 1px;
-      right: 1px;
+      left: 0;
+      right: 0;
       height: 2px;
       border-radius: 2px;
       pointer-events: none;
-      opacity: 0.92;
-      box-shadow: 0 0 4px currentColor;
-      z-index: 2;
+      opacity: 0.85;
+      z-index: 3;
+      mix-blend-mode: screen;
     }
 
-    .fader input[type="range"] {
+    .fader-rail input[type="range"] {
       position: relative;
-      z-index: 1;
+      z-index: 2;
       writing-mode: vertical-lr;
       direction: rtl;
       appearance: slider-vertical;
       -webkit-appearance: slider-vertical;
-      width: 18px;
-      height: 132px;
+      width: 100%;
+      height: 100%;
       margin: 0;
       accent-color: var(--cyan);
       cursor: pointer;
@@ -986,13 +952,13 @@
 
     <section class="card">
       <div class="card-head">
-        <h2>Song-Wellenform</h2>
+        <h2>Song Waveform</h2>
         <div class="controls-row">
-          <button id="btn-song-zoom-out" title="Zoom raus">-</button>
-          <button id="btn-song-zoom-in" title="Zoom rein">+</button>
-          <button id="btn-song-zoom-reset" title="Zoom Reset">100%</button>
-          <button id="btn-song-toggle" class="transport-toggle" title="Ganzer Song Play / Stop" aria-label="Ganzer Song Play / Stop">&#9654;</button>
-          <span class="status" id="song-info">Bereit</span>
+          <button id="btn-song-zoom-out" title="Zoom out">-</button>
+          <button id="btn-song-zoom-in" title="Zoom in">+</button>
+          <button id="btn-song-zoom-reset" title="Reset zoom">100%</button>
+          <button id="btn-song-toggle" class="transport-toggle" title="Full Song Play / Stop" aria-label="Full Song Play / Stop">&#9654;</button>
+          <span class="status" id="song-info">Ready</span>
         </div>
       </div>
       <div class="plot-frame">
@@ -1003,15 +969,16 @@
 
     <section class="card">
       <div class="card-head">
-        <h2>3D Latent Projektion im Würfel (<span id="mode-hint">Kamera: 1-Finger = Rotieren · 2-Finger = Pan &amp; Pinch-Zoom</span>)</h2>
+        <h2>3D Latent Cube Projection (<span id="mode-hint">Camera: 1-finger = Rotate · 2-finger = Pan &amp; Pinch Zoom</span>)</h2>
         <div class="controls-row">
-          <button id="btn-mode-camera" class="mode-active">Kamera</button>
-          <button id="btn-mode-point">Punkt verschieben</button>
+          <button id="btn-mode-camera" class="mode-active">Camera</button>
+          <button id="btn-mode-point">Move Point</button>
           <button id="btn-zoom-in">Zoom +</button>
           <button id="btn-zoom-out">Zoom -</button>
-          <button id="btn-reset-view">Ansicht Reset</button>
-          <label class="status">
-            <input type="checkbox" id="chk-auto-rot" /> Auto-Yaw
+          <button id="btn-reset-view">Reset View</button>
+          <label class="status auto-yaw-toggle">
+            <input type="checkbox" id="chk-auto-rot" />
+            <span>Auto-Yaw</span>
           </label>
           <span class="status" id="cam-info">yaw 0.62 · pitch 0.42 · zoom 1.00x</span>
         </div>
@@ -1023,31 +990,34 @@
 
     <section class="card">
       <div class="card-head">
-        <h2>Slice im <span id="fader-dim-label">-</span>D-Latent-Space generieren</h2>
+        <h2>Generate Slice in <span id="fader-dim-label">-</span>D Latent Space</h2>
         <div class="controls-row">
           <label class="status">
             Template:
             <select id="sel-template"></select>
           </label>
           <label class="status">
-            Länge (s):
-            <input id="inp-sec" type="number" min="0.25" max="30.0" step="0.25" value="7.0" style="width:68px;" />
-          </label>
-          <label class="status">
-            Chunk (Samples):
-            <input id="inp-chunk-samples" type="number" min="256" max="65536" step="256" value="16384" style="width:82px;" />
+            Walk Slices (N):
+            <input id="inp-walk-slices" type="number" min="1" max="64" step="1" value="1" style="width:62px;" title="Number of walk slices to generate and concatenate" />
           </label>
           <label class="status">
             Xfade:
             <input id="inp-xfade-samples" type="number" min="0" max="4096" step="64" value="0" style="width:66px;" />
           </label>
+          <label class="status">
+            Curve:
+            <select id="sel-morph-curve" title="Interpolation curve for latent walk">
+              <option value="linear" selected>linear</option>
+              <option value="smoothstep">smoothstep</option>
+            </select>
+          </label>
           <button id="btn-reset-faders">Reset</button>
           <button id="btn-random">Random</button>
           <button id="btn-zero">Zero</button>
-          <button id="btn-save-json">JSON speichern</button>
-          <button id="btn-load-json">JSON laden</button>
+          <button id="btn-save-json">Save JSON</button>
+          <button id="btn-load-json">Load JSON</button>
           <input id="inp-json-file" type="file" accept=".json,application/json" style="display:none;" />
-          <button id="btn-generate" class="primary">Generieren</button>
+          <button id="btn-generate" class="primary">Generate</button>
         </div>
       </div>
 
@@ -1064,11 +1034,18 @@
               <span class="matrix-chevron">▾</span>
               <strong>m_mix Matrix</strong>
             </button>
-            <span class="status" id="m-mix-info">Wartet auf /latent</span>
+            <span class="status" id="m-mix-info">Waiting for /latent</span>
           </div>
           <div class="controls-row" id="m-mix-actions">
-            <button type="button" id="btn-m-identity">Identität</button>
-            <button type="button" id="btn-m-clear">Server-Default</button>
+            <span class="matrix-swap-inputs" title="Indices to swap for col-swap / row-swap">
+              <input id="inp-swap-a" type="number" min="0" max="31" step="1" value="0" />
+              <span>↔</span>
+              <input id="inp-swap-b" type="number" min="0" max="31" step="1" value="8" />
+            </span>
+            <button type="button" id="btn-m-col-swap">Col Swap</button>
+            <button type="button" id="btn-m-row-swap">Row Swap</button>
+            <button type="button" id="btn-m-identity">Identity</button>
+            <button type="button" id="btn-m-clear">Server Default</button>
           </div>
         </div>
         <div class="matrix-body">
@@ -1078,11 +1055,11 @@
 
       <div class="walk-box">
         <div class="walk-head">
-          <strong>Chunk-Walk / Zeitverlauf (leer = aktueller Fader-Latent über gesamte Länge)</strong>
+          <strong>Chunk Walk / Timeline (empty = current fader latent across full length)</strong>
           <div class="controls-row">
-            <button type="button" id="btn-walk-add-current">+ Aktueller Latent</button>
+            <button type="button" id="btn-walk-add-current">+ Current Latent</button>
             <button type="button" id="btn-walk-add-random">+ Random Chunk</button>
-            <button type="button" id="btn-walk-clear">Leeren</button>
+            <button type="button" id="btn-walk-clear">Clear</button>
             <span class="status" id="walk-summary">0 Chunks</span>
           </div>
         </div>
@@ -1092,32 +1069,18 @@
       <div class="wave-player">
         <div class="wave-player-top">
           <div class="controls-row">
-            <button id="btn-slice-zoom-out" title="Zoom raus">-</button>
-            <button id="btn-slice-zoom-in" title="Zoom rein">+</button>
-            <button id="btn-slice-zoom-reset" title="Zoom Reset">100%</button>
+            <button id="btn-slice-zoom-out" title="Zoom out">-</button>
+            <button id="btn-slice-zoom-in" title="Zoom in">+</button>
+            <button id="btn-slice-zoom-reset" title="Reset zoom">100%</button>
             <button id="btn-wave-toggle" class="transport-toggle" title="Slice Loop Play / Stop" aria-label="Slice Loop Play / Stop">&#9654;</button>
-            <button id="btn-select-mode" title="Pitch-Spur-Selektion in der Wellenform ziehen">Pitch-Spur ziehen</button>
-            <button id="btn-clear-selection" title="Selektion der ausgewählten Pitch-Spur löschen">Selektion löschen</button>
-            <span class="status" id="selection-info">Pitch #1: keine</span>
             <span class="status" id="wave-time">0.00s / 0.00s · Loop</span>
           </div>
-          <span class="status" id="gen-status">Bereit.</span>
+          <span class="status" id="gen-status">Ready.</span>
         </div>
         <div class="slice-plot-stack">
           <canvas id="slice-wave-canvas" width="1080" height="480"></canvas>
           <canvas id="slice-spec-canvas" width="1080" height="190"></canvas>
         </div>
-      </div>
-
-      <div class="pitch-tracks-box">
-        <div class="pitch-tracks-head">
-          <h3>Pitch-Spuren</h3>
-          <div class="controls-row">
-            <button id="btn-add-pitch-track">+ Pitch-Spur</button>
-            <span class="status" id="pitch-tracks-info">1 Spur (inaktiv)</span>
-          </div>
-        </div>
-        <div id="pitch-tracks-list"></div>
       </div>
     </section>
 
@@ -1125,14 +1088,14 @@
       <div class="card-head">
         <h2>Slice Arrangement</h2>
         <div class="controls-row">
-          <button id="btn-add-arr-track">+ Spur anlegen</button>
-          <button id="btn-arr-play-all" class="primary">Alle Spuren Play / Stop</button>
+          <button id="btn-add-arr-track">+ Add Track</button>
+          <button id="btn-arr-play-all" class="primary">Play All Tracks</button>
           <span class="status" id="arr-status">0 Clips · 0.00s</span>
         </div>
       </div>
 
       <div class="clip-pool" id="arr-clip-pool">
-        <div class="clip-pool-label">Slice-Pool (per Drag &amp; Drop in eine Spur ziehen)</div>
+        <div class="clip-pool-label">Slice Pool (drag and drop into a track)</div>
       </div>
 
       <div class="arr-tracks-list" id="arr-tracks-list"></div>
@@ -1140,32 +1103,46 @@
 
     <section class="card">
       <div class="card-head">
-        <h2>Effekte &amp; Mastering</h2>
+        <h2>Effects &amp; Mastering</h2>
         <div class="controls-row">
-          <button id="btn-reset-fx">FX Reset</button>
+          <button id="btn-reset-fx">Reset FX</button>
         </div>
       </div>
       <div class="fx-grid">
         <div class="fx-item">
           <div class="fx-top">
-            <span class="fx-label">Hall (FDN Plate)</span>
+            <span class="fx-label">Reverb (FDN Plate)</span>
             <span class="fx-val" id="val-reverb">0%</span>
           </div>
           <input id="rng-reverb" type="range" min="0" max="1" step="0.01" value="0" />
         </div>
         <div class="fx-item">
           <div class="fx-top">
-            <span class="fx-label">Nachhall (Raumzeit)</span>
+            <span class="fx-label">Decay (Room Time)</span>
             <span class="fx-val" id="val-reverb-decay">1.6s</span>
           </div>
           <input id="rng-reverb-decay" type="range" min="0.2" max="8.0" step="0.1" value="1.6" />
         </div>
         <div class="fx-item">
           <div class="fx-top">
-            <span class="fx-label">Echo (bis 10s)</span>
+            <span class="fx-label">Echo (up to 10s)</span>
             <span class="fx-val" id="val-echo">0.00s</span>
           </div>
           <input id="rng-echo" type="range" min="0" max="10" step="0.05" value="0" />
+        </div>
+        <div class="fx-item">
+          <div class="fx-top">
+            <span class="fx-label">Fade In / Out</span>
+            <span class="fx-val" id="val-fade">0.15s</span>
+          </div>
+          <div class="fx-controls">
+            <input id="rng-fade-sec" type="range" min="0" max="5" step="0.01" value="0.15" />
+            <input id="inp-fade-sec" type="number" class="fx-num" min="0" max="5" step="0.01" value="0.15" title="Symmetric fade in and out duration in seconds" />
+            <label class="auto-yaw-toggle fx-fade-toggle" title="Apply fade in/out when exporting WAV">
+              <input type="checkbox" id="chk-export-fade" checked />
+              <span>Export</span>
+            </label>
+          </div>
         </div>
         <div class="fx-item">
           <div class="fx-top">
@@ -1176,7 +1153,7 @@
         </div>
         <div class="fx-item">
           <div class="fx-top">
-            <span class="fx-label">Gain (Lautstärke)</span>
+            <span class="fx-label">Gain (Volume)</span>
             <span class="fx-val" id="val-gain">0.0 dB</span>
           </div>
           <input id="rng-gain" type="range" min="-24" max="12" step="0.5" value="0" />
@@ -1185,8 +1162,8 @@
     </section>
 
     <footer class="export-footer">
-      <button id="btn-wav-export" class="wav-export">WAV export</button>
-      <span class="status" id="export-status">Arrangement-Spuren inkl. Pitch-Spuren &amp; FX als 16-Bit-WAV herunterladen.</span>
+      <button id="btn-wav-export" class="wav-export">Export WAV</button>
+      <span class="status" id="export-status">Download arrangement tracks including FX as a 16-bit WAV.</span>
     </footer>
   </div>
 
@@ -1199,20 +1176,12 @@
       [232, 121, 249],
     ];
 
-    const TRACK_COLORS = [
-      [255, 46, 166],
-      [24, 242, 255],
-      [255, 184, 77],
-      [56, 242, 176],
-      [168, 85, 247],
-    ];
-
     const DEFAULT_SERVER_SAMPLE_RATE = 16384;
     const DEFAULT_LATENT_DIM = 18;
     const FAD_MIN = -2.5;
     const FAD_MAX = 2.5;
-    const PITCH_MIN = 0.25;
-    const PITCH_MAX = 8.0;
+    const FADER_RANGE_H = 124;
+    const DEFAULT_FADE_SEC = 0.15;
 
     const state = {
       data: null,
@@ -1228,8 +1197,8 @@
       mixMatrixCollapsed: true,
       serverSampleRate: DEFAULT_SERVER_SAMPLE_RATE,
       walkSteps: [],
+      morphCurve: "linear",
       sliceSampleCache: new Map(),
-      slicePitchSnapshot: new Map(),
       songBuffer: null,
       songSamples: null,
       songSampleRate: DEFAULT_SERVER_SAMPLE_RATE,
@@ -1249,40 +1218,26 @@
       songPanMoved: false,
       sliceSamples: null,
       sliceSampleRate: DEFAULT_SERVER_SAMPLE_RATE,
-      sliceLabel: "Kein Slice",
+      sliceLabel: "No Slice",
       sliceZoom: 1.0,
       sliceViewStart: 0.0,
-      slicePointers: new Map(),
-      slicePinchStartDist: null,
-      slicePinchStartZoom: 1.0,
-      sliceDownPos: null,
-      sliceMoved: false,
       spectrogramData: null,
       spectrogramSampleLen: 0,
-      selectionMode: false,
-      selectionDrag: null,
-      selectedPitchTrackId: 1,
-      pitchTracks: [
-        { id: 1, active: false, pitch: 1.0, playing: false, startSec: null, endSec: null },
-      ],
-      nextPitchTrackId: 2,
-      pitchSources: [],
-      pitchPlayingTrackId: null,
       arrangementTracks: [
-        { id: 1, name: "Spur 1", active: true, gain: 1.0, clips: [] },
-        { id: 2, name: "Spur 2", active: true, gain: 1.0, clips: [] },
+        { id: 1, name: "Track 1", active: true, gain: 1.0, clips: [] },
+        { id: 2, name: "Track 2", active: true, gain: 1.0, clips: [] },
       ],
       nextArrTrackId: 3,
       nextArrClipId: 1,
       arrPlayingTrackId: null,
       arrPlayingAll: false,
       arrSources: [],
+      arrGainNode: null,
       dragPayload: null,
       activeSlice: 0,
       latentDims: DEFAULT_LATENT_DIM,
       latentValues: [],
       faderBounds: [],
-      initialSliceRefs: [],
       interactionMode: "camera",
       draggingPoint: false,
       pointPointerId: null,
@@ -1298,7 +1253,6 @@
       pinchStartDist: null,
       pinchStartZoom: 1.0,
       pinchLastMid: null,
-      panMode: false,
       autoRot: false,
       dirtyWave: true,
       dirtyCloud: true,
@@ -1310,20 +1264,16 @@
       playOffsetSec: 0,
       playStartedAtCtx: 0,
       scrubbingWave: false,
+      exportFade: true,
       fx: {
         reverb: 0,
         reverbDecaySec: 1.6,
         echoSec: 0,
+        fadeSec: DEFAULT_FADE_SEC,
         tempo: 1.0,
         gainDb: 0,
       },
     };
-
-    function syncLiveSliceLoopIfPlaying() {
-      if (state.playSliceLoop && state.sliceSamples?.length) {
-        startSliceLoop(getCurrentSlicePlayheadSec());
-      }
-    }
 
     function getLatentDims() {
       const fromData = Number(state.data?.latent_dim);
@@ -1411,6 +1361,58 @@
       return [flat];
     }
 
+    function ensureMixMatrixGrid() {
+      if (Array.isArray(state.mixMatrixGrid) && state.mixMatrixGrid.length) return state.mixMatrixGrid;
+      if (Array.isArray(state.serverMixMatrix)) {
+        const norm = normalizeMatrixFromApi(state.serverMixMatrix);
+        if (norm) {
+          state.mixMatrixGrid = norm;
+          return norm;
+        }
+      }
+      const dim = getLatentDims();
+      state.mixMatrixGrid = Array.from({ length: dim }, (_, r) =>
+        Array.from({ length: dim }, (_, c) => (r === c ? 1 : 0))
+      );
+      return state.mixMatrixGrid;
+    }
+
+    function getSwapPair(maxLen) {
+      const aRaw = parseInt(String(document.getElementById("inp-swap-a")?.value ?? "0"), 10);
+      const bRaw = parseInt(String(document.getElementById("inp-swap-b")?.value ?? "8"), 10);
+      const a = Math.max(0, Math.min(Math.max(0, maxLen - 1), Number.isFinite(aRaw) ? aRaw : 0));
+      const b = Math.max(0, Math.min(Math.max(0, maxLen - 1), Number.isFinite(bRaw) ? bRaw : 0));
+      return [a, b];
+    }
+
+    function swapMixColumns() {
+      const grid = ensureMixMatrixGrid();
+      if (!grid.length) return;
+      const cols = grid[0].length;
+      const [c0, c1] = getSwapPair(cols);
+      if (c0 === c1) return;
+      for (let r = 0; r < grid.length; r++) {
+        const tmp = grid[r][c0];
+        grid[r][c0] = grid[r][c1];
+        grid[r][c1] = tmp;
+      }
+      state.mixMatrixCustom = true;
+      renderMixMatrixTable();
+    }
+
+    function swapMixRows() {
+      const grid = ensureMixMatrixGrid();
+      if (!grid.length) return;
+      const rows = grid.length;
+      const [r0, r1] = getSwapPair(rows);
+      if (r0 === r1) return;
+      const tmp = grid[r0];
+      grid[r0] = grid[r1];
+      grid[r1] = tmp;
+      state.mixMatrixCustom = true;
+      renderMixMatrixTable();
+    }
+
     function setMatrixIdentityFixedSize() {
       const grid = state.mixMatrixGrid;
       if (!Array.isArray(grid) || !grid.length) return;
@@ -1426,7 +1428,7 @@
       const grid = state.mixMatrixGrid;
       if (!Array.isArray(grid) || !grid.length) {
         tbl.innerHTML = "";
-        if (info) info.textContent = "Server-Default (keine m_mix-Matrix gesetzt)";
+        if (info) info.textContent = "Server Default (no m_mix matrix set)";
         return;
       }
       const rows = grid.length, cols = grid[0].length;
@@ -1465,28 +1467,85 @@
       return Array.isArray(state.serverMixMatrix) ? state.serverMixMatrix : null;
     }
 
+    function isAnchorChunk(idx, totalLen) {
+      return idx === 0 && totalLen >= 1;
+    }
+
+    function getCurrentSliceLengthSec() {
+      const sr = getServerSampleRate();
+      if (state.sliceSamples?.length) return state.sliceSamples.length / sr;
+      const lengths = getSliceLengths();
+      const len = Number(lengths[state.activeSlice] ?? lengths[0] ?? sr * 3);
+      return Math.max(0.1, len / sr);
+    }
+
+    function computeNextChunkPosSec() {
+      const sliceSec = getCurrentSliceLengthSec();
+      if (state.walkSteps.length === 0) return 0;
+      const prev = state.walkSteps[state.walkSteps.length - 1];
+      const prevPos = Number(prev?.durationSec) || 0;
+      return Number((prevPos + sliceSec).toFixed(2));
+    }
+
+    function normalizeWalkDurations() {
+      const n = state.walkSteps.length;
+      if (n === 0) return;
+      const sliceSec = getCurrentSliceLengthSec();
+      state.walkSteps[0].durationSec = 0;
+      for (let i = 1; i < n; i++) {
+        const cur = Number(state.walkSteps[i].durationSec);
+        if (!Number.isFinite(cur) || cur <= 0) {
+          const prevPos = Number(state.walkSteps[i - 1].durationSec) || 0;
+          state.walkSteps[i].durationSec = Number((prevPos + sliceSec).toFixed(2));
+        }
+      }
+    }
+
     function renderWalkSteps() {
       const list = document.getElementById("walk-steps-list"), summary = document.getElementById("walk-summary");
       if (!list) return;
+      normalizeWalkDurations();
       list.innerHTML = "";
-      const totalDur = state.walkSteps.reduce((acc, s) => acc + Math.max(0.1, Number(s.durationSec) || 1.0), 0);
-      if (summary) summary.textContent = state.walkSteps.length === 0 ? "0 Chunks (Single-Latent)" : `${state.walkSteps.length} Chunks · Summe ${totalDur.toFixed(2)}s`;
+      const totalSteps = state.walkSteps.length;
+      const lastPos = totalSteps > 0 ? Number(state.walkSteps[totalSteps - 1].durationSec) || 0 : 0;
+      if (summary) summary.textContent = totalSteps === 0 ? "0 Chunks (Single Latent)" : `${totalSteps} Chunks · End ${lastPos.toFixed(2)}s`;
       const dims = getLatentDims();
       state.walkSteps.forEach((step, idx) => {
+        const isStart = idx === 0;
+        const isEnd = idx === totalSteps - 1;
+        const isAnchor = isAnchorChunk(idx, totalSteps);
         const row = document.createElement("div"); row.className = "walk-row";
-        const lbl = document.createElement("strong"); lbl.textContent = `Chunk #${idx + 1}`;
-        const durInp = document.createElement("input"); durInp.type = "number"; durInp.min = "0.1"; durInp.max = "30.0"; durInp.step = "0.25"; durInp.value = String(step.durationSec ?? 2.0);
-        durInp.addEventListener("change", () => { step.durationSec = Math.max(0.1, parseFloat(durInp.value) || 1.0); renderWalkSteps(); });
+        const lbl = document.createElement("strong"); lbl.className = "walk-title";
+        lbl.textContent = `Chunk #${idx + 1}`;
+        if (isStart) {
+          const badge = document.createElement("span"); badge.className = "walk-anchor-badge"; badge.textContent = "Start";
+          lbl.appendChild(badge);
+        }
+        if (isEnd) {
+          const badge = document.createElement("span"); badge.className = "walk-anchor-badge end"; badge.textContent = "End";
+          lbl.appendChild(badge);
+        }
+        let durControl;
+        if (isAnchor) {
+          durControl = document.createElement("span"); durControl.className = "walk-anchor-spacer";
+          durControl.textContent = "@ 0.00s (start)";
+        } else {
+          durControl = document.createElement("input"); durControl.type = "number"; durControl.min = "0.05"; durControl.max = "300.0"; durControl.step = "0.05"; durControl.value = String(step.durationSec ?? getCurrentSliceLengthSec().toFixed(2));
+          durControl.title = "Chunk timeline position (s)";
+          durControl.addEventListener("change", () => { step.durationSec = Math.max(0.05, parseFloat(durControl.value) || 0.05); renderWalkSteps(); });
+        }
         const preview = document.createElement("span"); preview.className = "walk-preview"; preview.textContent = `z=[${step.latent.slice(0, 4).map(v => Number(v).toFixed(3)).join(", ")}...]`;
-        const useBtn = document.createElement("button"); useBtn.type = "button"; useBtn.textContent = "Fader laden";
+        const useBtn = document.createElement("button"); useBtn.type = "button"; useBtn.textContent = "Load Faders";
         useBtn.addEventListener("click", () => { state.latentValues = Array.from({ length: dims }, (_, d) => clampToFaderBound(step.latent[d] ?? 0, d)); buildFaders(); state.dirtyCloud = true; });
         const delBtn = document.createElement("button"); delBtn.type = "button"; delBtn.textContent = "×";
-        delBtn.addEventListener("click", () => { state.walkSteps.splice(idx, 1); renderWalkSteps(); });
-        row.append(lbl, durInp, preview, useBtn, delBtn); list.appendChild(row);
+        delBtn.addEventListener("click", () => {
+          state.walkSteps.splice(idx, 1);
+          normalizeWalkDurations();
+          renderWalkSteps();
+        });
+        row.append(lbl, durControl, preview, useBtn, delBtn); list.appendChild(row);
       });
     }
-
-    function clampPitch(v) { return Math.max(PITCH_MIN, Math.min(PITCH_MAX, Number.isFinite(v) ? v : 1.0)); }
 
     function getServerSampleRate() {
       const sr = Number(state.sliceMeta?.sample_rate ?? state.data?.sample_rate ?? state.serverSampleRate ?? DEFAULT_SERVER_SAMPLE_RATE);
@@ -1499,29 +1558,7 @@
       return [];
     }
 
-    function getTrackColor(trackId) { return TRACK_COLORS[(Math.max(1, trackId) - 1) % TRACK_COLORS.length]; }
-    function getSelectedPitchTrack() { return state.pitchTracks.find(t => t.id === state.selectedPitchTrackId) || state.pitchTracks[0] || null; }
-
-    function clonePitchTracksSnapshot(tracks = state.pitchTracks) {
-      return tracks.map(t => ({
-        id: t.id,
-        active: Boolean(t.active),
-        pitch: clampPitch(t.pitch),
-        startSec: Number.isFinite(t.startSec) ? t.startSec : null,
-        endSec: Number.isFinite(t.endSec) ? t.endSec : null,
-      }));
-    }
-
-    function syncActiveSlicePitchSnapshot() {
-      if (state.activeSlice >= 0) state.slicePitchSnapshot.set(state.activeSlice, clonePitchTracksSnapshot());
-    }
-
     function clampLatent(v) { return Math.max(FAD_MIN * 4, Math.min(FAD_MAX * 4, Number.isFinite(v) ? v : 0)); }
-
-    function valueToPct(v, minVal = FAD_MIN, maxVal = FAD_MAX) {
-      const span = Math.max(1e-6, maxVal - minVal);
-      return (1 - Math.max(0, Math.min(1, (v - minVal) / span))) * 100;
-    }
 
     function buildFaders() {
       const grid = document.getElementById("faders-grid");
@@ -1541,20 +1578,31 @@
         const curVal = clampToFaderBound(state.latentValues[d] ?? bMin, d);
         state.latentValues[d] = curVal;
         valSpan.textContent = curVal.toFixed(3);
-        valSpan.title = `Aktuell: ${curVal.toFixed(4)} · Bereich: [${bMin.toFixed(3)}, ${bMax.toFixed(3)}]`;
+        valSpan.title = `Current: ${curVal.toFixed(4)} · Range: [${bMin.toFixed(3)}, ${bMax.toFixed(3)}]`;
 
         const maxLbl = document.createElement("span"); maxLbl.className = "fader-bound"; maxLbl.textContent = bMax.toFixed(2);
         const track = document.createElement("div"); track.className = "fader-track";
 
+        const rail = document.createElement("div");
+        rail.className = "fader-rail";
+
+        const thumbPadPx = 9;
+        const usableH = Math.max(1, FADER_RANGE_H - thumbPadPx * 2);
+
         for (let s = 0; s < hVecs.length; s++) {
           const refVal = hVecs[s]?.[d];
           if (typeof refVal === "number" && Number.isFinite(refVal)) {
-            const tick = document.createElement("div"); tick.className = "slice-tick";
             const c = SOLAR_PALETTE[s % SOLAR_PALETTE.length];
-            tick.style.top = `${valueToPct(refVal, bMin, bMax)}%`;
-            tick.style.background = rgbStr(c); tick.style.color = rgbStr(c);
+            const span = Math.max(1e-6, bMax - bMin);
+            const norm = Math.max(0, Math.min(1, (refVal - bMin) / span));
+            const topPx = thumbPadPx + (1 - norm) * usableH;
+
+            const tick = document.createElement("div");
+            tick.className = "slice-tick";
+            tick.style.top = `${topPx}px`;
+            tick.style.background = rgbStr(c);
             tick.title = `Slice ${s}: ${refVal.toFixed(3)}`;
-            track.appendChild(tick);
+            rail.appendChild(tick);
           }
         }
 
@@ -1568,13 +1616,14 @@
           const v = clampToFaderBound(parseFloat(inp.value), d);
           state.latentValues[d] = v;
           valSpan.textContent = v.toFixed(3);
-          valSpan.title = `Aktuell: ${v.toFixed(4)} · Bereich: [${bMin.toFixed(3)}, ${bMax.toFixed(3)}]`;
+          valSpan.title = `Current: ${v.toFixed(4)} · Range: [${bMin.toFixed(3)}, ${bMax.toFixed(3)}]`;
           state.dirtyCloud = true;
         });
 
         const minLbl = document.createElement("span"); minLbl.className = "fader-bound"; minLbl.textContent = bMin.toFixed(2);
         const lbl = document.createElement("span"); lbl.textContent = `${d}`;
-        track.appendChild(inp);
+        rail.appendChild(inp);
+        track.appendChild(rail);
         colDiv.append(valSpan, maxLbl, track, minLbl, lbl);
         grid.appendChild(colDiv);
       }
@@ -1596,7 +1645,6 @@
     function selectSlice(idx) {
       const hVecs = state.data?.h_vecs || [];
       if (idx < 0 || idx >= hVecs.length) return;
-      syncActiveSlicePitchSnapshot();
       state.activeSlice = idx;
       const dims = getLatentDims();
       state.latentDims = dims;
@@ -1606,8 +1654,6 @@
       state.sphereAnchor = clampAnchorToCloudBounds(cloud[0] || [0, 0, 0]);
       const selTpl = document.getElementById("sel-template");
       if (selTpl) selTpl.value = String(idx);
-      const savedPitch = state.slicePitchSnapshot.get(idx);
-      if (savedPitch?.length) { state.pitchTracks = clonePitchTracksSnapshot(savedPitch); state.selectedPitchTrackId = state.pitchTracks[0]?.id ?? null; }
       if (state.localGeneratedSlices.has(idx)) {
         const g = state.localGeneratedSlices.get(idx);
         state.sliceSamples = g.samples; state.sliceSampleRate = g.sampleRate; state.sliceLabel = `NEW #${idx}`;
@@ -1619,252 +1665,42 @@
           state.spectrogramData = null; state.playOffsetSec = 0; state.dirtySliceWave = true; state.dirtySpec = true;
         });
       }
-      buildFaders(); renderSlicePills(); updateSelectionUi();
+      buildFaders(); renderSlicePills();
       state.dirtyWave = true; state.dirtyCloud = true;
     }
 
-    function getTrackSelectionRangeSecForSamples(track, totalSamples, sampleRate) {
-      if (!track || !totalSamples || totalSamples <= 0) return null;
-      const totalSec = totalSamples / sampleRate;
-      if (track.startSec === null || track.endSec === null) return { start: 0, end: totalSec, duration: totalSec, implicit: true };
-      const start = Math.max(0, Math.min(totalSec, Math.min(track.startSec, track.endSec)));
-      const end = Math.max(0, Math.min(totalSec, Math.max(track.startSec, track.endSec)));
-      return end - start < 0.01 ? null : { start, end, duration: end - start, implicit: false };
+    function clampSliceView() {
+      state.sliceZoom = Math.max(1.0, Math.min(64.0, state.sliceZoom));
+      const span = 1.0 / state.sliceZoom;
+      state.sliceViewStart = Math.max(0.0, Math.min(Math.max(0.0, 1.0 - span), state.sliceViewStart));
+      state.dirtySliceWave = true; state.dirtySpec = true;
     }
 
-    function getTrackSelectionRangeSec(track) {
-      if (!state.sliceSamples?.length || !track || track.startSec === null || track.endSec === null) return null;
-      const totalSec = state.sliceSamples.length / getServerSampleRate();
-      const start = Math.max(0, Math.min(totalSec, Math.min(track.startSec, track.endSec)));
-      const end = Math.max(0, Math.min(totalSec, Math.max(track.startSec, track.endSec)));
-      return end - start < 0.01 ? null : { start, end, duration: end - start, implicit: false };
-    }
-
-    function getEffectiveTrackRangeSec(track) {
-      if (!state.sliceSamples?.length || !track) return null;
-      const totalSec = state.sliceSamples.length / getServerSampleRate();
-      if (totalSec <= 0) return null;
-      if (track.startSec === null || track.endSec === null) {
-        if (!track.active) return null;
-        return { start: 0, end: totalSec, duration: totalSec, implicit: true };
-      }
-      return getTrackSelectionRangeSec(track);
-    }
-
-    function getActivePitchSelections(pitchTracks, totalSamples, sampleRate, allowWholeClipFallback = false) {
-      if (!Array.isArray(pitchTracks) || !totalSamples) return [];
-      const out = [];
-      for (const pt of pitchTracks) {
-        if (!pt?.active) continue;
-        const range = allowWholeClipFallback ? getTrackSelectionRangeSecForSamples(pt, totalSamples, sampleRate) : getTrackSelectionRangeSec(pt);
-        if (range) out.push({ track: pt, range });
-      }
-      return out;
-    }
-
-    function hitTestPitchSelection(clientX) {
-      if (!state.sliceSamples?.length) return null;
-      const canvas = document.getElementById("slice-wave-canvas"), rect = canvas.getBoundingClientRect(), px = clientX - rect.left;
-      const totalSec = state.sliceSamples.length / getServerSampleRate(); if (totalSec <= 0) return null;
-      const span = 1.0 / state.sliceZoom, secToPx = sec => (((sec / totalSec) - state.sliceViewStart) / span) * rect.width;
-      const order = []; const sel = getSelectedPitchTrack(); if (sel) order.push(sel);
-      for (const t of state.pitchTracks) if (!sel || t.id !== sel.id) order.push(t);
-      for (const track of order) {
-        const range = getEffectiveTrackRangeSec(track); if (!range) continue;
-        const x0 = secToPx(range.start), x1 = secToPx(range.end);
-        if (Math.abs(px - x0) <= 12) return { track, mode: "resize-start", range };
-        if (Math.abs(px - x1) <= 12) return { track, mode: "resize-end", range };
-        if (!range.implicit && px > x0 + 12 && px < x1 - 12) return { track, mode: "move", range };
-      }
-      return null;
-    }
-
-    function updateWaveCursor(clientX = null) {
-      const canvas = document.getElementById("slice-wave-canvas"); if (!canvas) return;
-      canvas.classList.remove("cursor-move-sel", "cursor-resize-sel", "cursor-create-sel");
-      if (state.selectionDrag) {
-        if (state.selectionDrag.mode === "move") canvas.classList.add("cursor-move-sel");
-        else if (state.selectionDrag.mode.startsWith("resize")) canvas.classList.add("cursor-resize-sel");
-        else canvas.classList.add("cursor-create-sel");
-        return;
-      }
-      if (clientX !== null && state.sliceSamples?.length) {
-        const hit = hitTestPitchSelection(clientX);
-        if (hit) { canvas.classList.add(hit.mode === "move" ? "cursor-move-sel" : "cursor-resize-sel"); return; }
-      }
-      if (state.selectionMode) canvas.classList.add("cursor-create-sel");
-    }
-
-    function clampSliceView() { state.sliceZoom = Math.max(1.0, Math.min(64.0, state.sliceZoom)); const span = 1.0 / state.sliceZoom; state.sliceViewStart = Math.max(0.0, Math.min(Math.max(0.0, 1.0 - span), state.sliceViewStart)); state.dirtySliceWave = true; state.dirtySpec = true; }
-    function setSliceZoomAtRatio(newZoom, anchorRatio = 0.5) { const z = Math.max(1.0, Math.min(64.0, newZoom)), oldSpan = 1.0 / state.sliceZoom, newSpan = 1.0 / z, anchor = state.sliceViewStart + anchorRatio * oldSpan; state.sliceZoom = z; state.sliceViewStart = anchor - anchorRatio * newSpan; clampSliceView(); }
-
-    function formatPitchMeta(track) {
-      const range = getTrackSelectionRangeSec(track);
-      const selTxt = range ? `${range.start.toFixed(2)}–${range.end.toFixed(2)}s (${range.duration.toFixed(2)}s)` : (track.active ? "ganzer Slice (Kanten ziehbar)" : "ganzer Slice");
-      return `f*${track.pitch.toFixed(2)} · alle Frequenzen · ${selTxt}`;
-    }
-
-    function updateSelectionUi(skipListRebuild = false) {
-      syncActiveSlicePitchSnapshot();
-      const selInfo = document.getElementById("selection-info"), btnMode = document.getElementById("btn-select-mode"), btnClear = document.getElementById("btn-clear-selection");
-      if (btnMode) btnMode.classList.toggle("mode-active", state.selectionMode);
-      const track = getSelectedPitchTrack(); if (btnClear) btnClear.disabled = !track;
-      const range = getEffectiveTrackRangeSec(track);
-      if (selInfo) selInfo.textContent = !track ? "Pitch: keine Spur" : !range ? `Pitch #${track.id}: keine Selektion` : `Pitch #${track.id}: ${range.start.toFixed(2)}s – ${range.end.toFixed(2)}s (${range.duration.toFixed(2)}s)${range.implicit ? " · aktiv" : ""}`;
-      if (!skipListRebuild) { renderPitchTracks(); renderArrangement(); }
-    }
-
-    function stopPitchTrackAudio() {
-      for (const src of state.pitchSources) { src.onended = null; try { src.stop(); } catch (_) {} try { src.disconnect(); } catch (_) {} }
-      state.pitchSources = []; state.pitchPlayingTrackId = null;
-      for (const t of state.pitchTracks) t.playing = false;
-      renderPitchTracks();
+    function setSliceZoomAtRatio(newZoom, anchorRatio = 0.5) {
+      const z = Math.max(1.0, Math.min(64.0, newZoom));
+      const oldSpan = 1.0 / state.sliceZoom;
+      const newSpan = 1.0 / z;
+      const anchor = state.sliceViewStart + anchorRatio * oldSpan;
+      state.sliceZoom = z;
+      state.sliceViewStart = anchor - anchorRatio * newSpan;
+      clampSliceView();
     }
 
     function stopArrangementAudio() {
-      for (const src of state.arrSources) { src.onended = null; try { src.stop(); } catch (_) {} try { src.disconnect(); } catch (_) {} }
-      state.arrSources = []; state.arrPlayingTrackId = null; state.arrPlayingAll = false;
+      for (const src of state.arrSources) {
+        src.onended = null;
+        try { src.stop(); } catch (_) {}
+        try { src.disconnect(); } catch (_) {}
+      }
+      if (state.arrGainNode) {
+        try { state.arrGainNode.disconnect(); } catch (_) {}
+        state.arrGainNode = null;
+      }
+      state.arrSources = [];
+      state.arrPlayingTrackId = null;
+      state.arrPlayingAll = false;
+      updateTransportButtons();
       renderArrangement();
-    }
-
-    function pitchShiftPreserveDuration(samples, sampleRate, pitch) {
-      const n = samples.length;
-      if (!n || Math.abs(pitch - 1.0) < 1e-4) return new Float32Array(samples);
-      const f = clampPitch(pitch), sr = Math.max(200, sampleRate || getServerSampleRate());
-      const frameLen = Math.max(64, Math.min(n, Math.round(sr * 0.04)));
-      const hopIn = Math.max(32, Math.floor(frameLen * 0.5));
-      const out = new Float32Array(n), norm = new Float32Array(n);
-      const fadeSamples = Math.min(12, Math.floor(frameLen / 10));
-
-      for (let i = 0; i < n; i += hopIn) {
-        const segLen = Math.min(n, i + frameLen) - i;
-        if (segLen <= 1) continue;
-
-        const pitchedLen = Math.max(4, Math.round(segLen / f));
-        const pitchedSeg = new Float32Array(pitchedLen);
-        for (let k = 0; k < pitchedLen; k++) {
-          const srcPos = Math.min(segLen - 1, k * f);
-          const idx0 = Math.floor(srcPos), idx1 = Math.min(segLen - 1, idx0 + 1), frac = srcPos - idx0;
-          pitchedSeg[k] = samples[i + idx0] * (1 - frac) + samples[i + idx1] * frac;
-        }
-
-        const repeats = Math.max(1, Math.ceil(segLen / pitchedLen));
-        const tiled = new Float32Array(repeats * pitchedLen);
-        for (let r = 0; r < repeats; r++) {
-          const base = r * pitchedLen;
-          for (let k = 0; k < pitchedLen; k++) {
-            let s = pitchedSeg[k];
-            if (fadeSamples > 0) {
-              if (k < fadeSamples) s *= k / fadeSamples;
-              if (k >= pitchedLen - fadeSamples) s *= (pitchedLen - 1 - k) / fadeSamples;
-            }
-            tiled[base + k] = s;
-          }
-        }
-
-        for (let k = 0; k < segLen; k++) {
-          const dst = i + k; if (dst >= n) break;
-          const win = 0.5 * (1 - Math.cos((2 * Math.PI * k) / Math.max(1, segLen - 1)));
-          out[dst] += tiled[k] * win;
-          norm[dst] += win;
-        }
-      }
-      for (let i = 0; i < n; i++) if (norm[i] > 1e-4) out[i] /= norm[i];
-      return out;
-    }
-
-    function buildResampledSelectionSamples(samples, sampleRate, startSec, endSec, pitch) {
-      const sr = Number.isFinite(sampleRate) && sampleRate > 0 ? Math.round(sampleRate) : getServerSampleRate();
-      const i0 = Math.max(0, Math.min(samples.length - 1, Math.floor(startSec * sr)));
-      const i1 = Math.max(i0 + 1, Math.min(samples.length, Math.ceil(endSec * sr)));
-      const segment = samples.subarray(i0, i1);
-      return {
-        samples: pitchShiftPreserveDuration(segment, sr, clampPitch(pitch)),
-        exactDurationSec: (i1 - i0) / sr,
-        tempoFactor: 1.0,
-        startSample: i0,
-      };
-    }
-
-    function renderSliceWithPitchRules(samples, sampleRate, pitchTracks, allowWholeClipFallback = false) {
-      const sr = Number.isFinite(sampleRate) && sampleRate > 0 ? Math.round(sampleRate) : getServerSampleRate();
-      const n = samples.length; if (!n) return new Float32Array(0);
-      const activeSels = getActivePitchSelections(pitchTracks, n, sr, allowWholeClipFallback);
-      if (!activeSels.length) return new Float32Array(samples);
-      const out = new Float32Array(n);
-      for (const { track, range } of activeSels) {
-        const built = buildResampledSelectionSamples(samples, sr, range.start, range.end, track.pitch);
-        const limit = Math.min(n - built.startSample, built.samples.length);
-        for (let i = 0; i < limit; i++) out[built.startSample + i] += built.samples[i];
-      }
-      return out;
-    }
-
-    function buildResampledSelectionBuffer(ctx, samples, sampleRate, startSec, endSec, pitch) {
-      const sr = Number.isFinite(sampleRate) && sampleRate > 0 ? Math.round(sampleRate) : getServerSampleRate();
-      const res = buildResampledSelectionSamples(samples, sr, startSec, endSec, pitch);
-      const buf = ctx.createBuffer(1, res.samples.length, sr); buf.copyToChannel(res.samples, 0);
-      return { buf, exactDurationSec: res.exactDurationSec, tempoFactor: res.tempoFactor };
-    }
-
-    function startPitchTrackSources(ctx, samples, sampleRate, tracks, loop = false) {
-      if (!samples?.length) return [];
-      const created = [], gain = ctx.createGain(); gain.gain.value = 0.85; gain.connect(ctx.destination);
-      for (const track of tracks) {
-        const range = getTrackSelectionRangeSec(track); if (!range) continue;
-        const { buf, tempoFactor } = buildResampledSelectionBuffer(ctx, samples, sampleRate, range.start, range.end, track.pitch);
-        const src = ctx.createBufferSource(); src.buffer = buf; src.playbackRate.value = tempoFactor; src.loop = loop;
-        src.connect(gain); src.start(0); track.playing = true; created.push(src);
-      }
-      return created;
-    }
-
-    async function playPitchTrack(trackId) {
-      const track = state.pitchTracks.find(t => t.id === trackId); if (!track) return;
-      state.selectedPitchTrackId = track.id; state.dirtySliceWave = true; state.dirtySpec = true;
-      if (state.pitchPlayingTrackId === trackId) { stopPitchTrackAudio(); updateSelectionUi(); return; }
-      if (!state.sliceSamples?.length) { document.getElementById("pitch-tracks-info").textContent = "Kein Slice geladen."; return; }
-      const range = getTrackSelectionRangeSec(track);
-      if (!range) { document.getElementById("pitch-tracks-info").textContent = `Pitch #${track.id}: zuerst eine Selektion ziehen.`; updateSelectionUi(); return; }
-      stopSliceAudio(state.playOffsetSec); stopSongAudio(getSongPlayheadSec()); stopArrangementAudio(); stopPitchTrackAudio();
-      const ctx = await ensureAudioCtx(), sr = getServerSampleRate();
-      const srcs = startPitchTrackSources(ctx, state.sliceSamples, sr, [track], false);
-      if (srcs.length) {
-        srcs[0].onended = () => { if (state.pitchPlayingTrackId === track.id) { state.pitchSources = []; state.pitchPlayingTrackId = null; track.playing = false; renderPitchTracks(); } };
-        state.pitchSources = srcs; state.pitchPlayingTrackId = track.id; renderPitchTracks();
-        document.getElementById("pitch-tracks-info").textContent = `Spur #${track.id}: f*${track.pitch.toFixed(2)}, Dauer=${range.duration.toFixed(2)}s, alle Frequenzen`;
-      }
-    }
-
-    function renderPitchTracks() {
-      const list = document.getElementById("pitch-tracks-list"), info = document.getElementById("pitch-tracks-info");
-      if (!list) return; list.innerHTML = "";
-      const activeCount = state.pitchTracks.filter(t => t.active).length;
-      if (info) info.textContent = `${state.pitchTracks.length} Spur${state.pitchTracks.length === 1 ? "" : "en"} (${activeCount} aktiv)`;
-      if (!state.pitchTracks.length) { const empty = document.createElement("div"); empty.className = "empty-tracks-hint"; empty.textContent = "Keine Pitch-Spuren vorhanden. Klicke auf „+ Pitch-Spur“, um eine neue Spur anzulegen."; list.appendChild(empty); return; }
-      for (const track of state.pitchTracks) {
-        const col = getTrackColor(track.id), colCss = rgbStr(col), isSelected = track.id === state.selectedPitchTrackId;
-        const row = document.createElement("div"); row.className = "pitch-track-row" + (track.active ? " active-track" : "") + (isSelected ? " selected-track" : ""); row.style.setProperty("--track-color", colCss);
-        row.addEventListener("click", () => { state.selectedPitchTrackId = track.id; state.dirtySliceWave = true; state.dirtySpec = true; updateSelectionUi(); });
-        const left = document.createElement("div"); left.className = "pitch-track-left";
-        const toggleBtn = document.createElement("button"); toggleBtn.type = "button"; toggleBtn.className = "track-toggle" + (track.active ? " active" : ""); toggleBtn.textContent = track.active ? "Aktiv" : "Aus";
-        toggleBtn.addEventListener("click", e => { e.stopPropagation(); track.active = !track.active; if (!track.active && state.pitchPlayingTrackId === track.id) stopPitchTrackAudio(); state.dirtySliceWave = true; state.dirtySpec = true; updateSelectionUi(); syncLiveSliceLoopIfPlaying(); });
-        const lbl = document.createElement("span"); lbl.className = "pitch-track-title"; lbl.style.color = colCss; lbl.innerHTML = `<span class="dot" style="background:${colCss}"></span>Pitch #${track.id}`;
-        left.append(toggleBtn, lbl);
-        const sliderWrap = document.createElement("div"); sliderWrap.className = "pitch-slider-wrap"; sliderWrap.addEventListener("click", e => e.stopPropagation()); sliderWrap.addEventListener("pointerdown", e => e.stopPropagation());
-        const slider = document.createElement("input"); slider.type = "range"; slider.min = String(PITCH_MIN); slider.max = String(PITCH_MAX); slider.step = "any"; slider.value = String(clampPitch(track.pitch));
-        const valBadge = document.createElement("span"); valBadge.className = "pitch-meta"; valBadge.textContent = `f*${track.pitch.toFixed(2)}`;
-        const meta = document.createElement("span"); meta.className = "pitch-meta"; meta.textContent = formatPitchMeta(track);
-        slider.addEventListener("input", () => { track.pitch = clampPitch(parseFloat(slider.value)); valBadge.textContent = `f*${track.pitch.toFixed(2)}`; meta.textContent = formatPitchMeta(track); syncActiveSlicePitchSnapshot(); });
-        slider.addEventListener("change", () => { track.pitch = clampPitch(parseFloat(slider.value)); updateSelectionUi(); syncLiveSliceLoopIfPlaying(); });
-        sliderWrap.append(slider, valBadge);
-        const actions = document.createElement("div"); actions.className = "pitch-actions";
-        const playBtn = document.createElement("button"); playBtn.type = "button"; playBtn.className = "transport-toggle" + (track.playing ? " playing" : ""); playBtn.innerHTML = track.playing ? "&#9632;" : "&#9654;";
-        playBtn.addEventListener("click", e => { e.stopPropagation(); playPitchTrack(track.id); });
-        const delBtn = document.createElement("button"); delBtn.type = "button"; delBtn.textContent = "×";
-        delBtn.addEventListener("click", e => { e.stopPropagation(); if (state.pitchPlayingTrackId === track.id) stopPitchTrackAudio(); state.pitchTracks = state.pitchTracks.filter(t => t.id !== track.id); if (state.selectedPitchTrackId === track.id) state.selectedPitchTrackId = state.pitchTracks[0]?.id ?? null; state.dirtySliceWave = true; state.dirtySpec = true; updateSelectionUi(); syncLiveSliceLoopIfPlaying(); });
-        actions.append(playBtn, delBtn); row.append(left, sliderWrap, meta, actions); list.appendChild(row);
-      }
     }
 
     async function ensureSliceCached(sliceIdx) {
@@ -1882,13 +1718,6 @@
       const out = new Float32Array(len);
       if (state.songSamples && startSample < state.songSamples.length) out.set(state.songSamples.subarray(startSample, startSample + Math.min(len, state.songSamples.length - startSample)));
       const entry = { samples: out, sampleRate: sr }; state.sliceSampleCache.set(sliceIdx, entry); return entry;
-    }
-
-    function getClipPitchTracks(clip) {
-      if (clip?.pitchTracks?.length) return clip.pitchTracks;
-      if (clip && state.slicePitchSnapshot.has(clip.sliceIndex)) return state.slicePitchSnapshot.get(clip.sliceIndex);
-      if (clip?.sliceIndex === state.activeSlice) return clonePitchTracksSnapshot();
-      return [];
     }
 
     function getArrangementMaxBlockIndex(tracks = state.arrangementTracks) {
@@ -1916,7 +1745,6 @@
       return totalSec;
     }
 
-    // FDN Plate-Reverb mit Snare-Excite (8 Delay-Linien, Hadamard-Diffusion, Frequenz-Dämpfung & Ducking)
     function applyReverbOffline(samples, sampleRate, amount, decaySec = 1.6) {
       const wet = Math.max(0, Math.min(1, Number(amount) || 0));
       if (!samples?.length || wet <= 1e-4) return new Float32Array(samples || []);
@@ -1926,7 +1754,6 @@
       const tailLen = Math.min(sr * 14, Math.round(sr * (rt60 * 0.92 + 0.45)));
       const totalLen = samples.length + tailLen;
 
-      // 1. Snare-/Transient-Excite (leichter High-Shelf-Boost für den Reverb-Send, damit die Snare Raum aufreißt)
       const send = new Float32Array(totalLen);
       let lpSend = 0;
       const sendAlpha = Math.min(1, (2 * Math.PI * 2600) / sr);
@@ -1937,7 +1764,6 @@
         send[i] = x + high * 0.85;
       }
 
-      // 2. Frühe Reflexionen + kurzes Pre-Delay (14 ms) für Snare-Tiefe
       const preDelay = Math.max(1, Math.round(0.014 * sr));
       const earlyTaps = [
         [0.004, 0.55], [0.011, 0.45], [0.019, 0.38],
@@ -1953,7 +1779,6 @@
         }
       }
 
-      // 3. 8-Kanal Feedback Delay Network (FDN) mit Hadamard-Matrix & frequenzabhängigem Decay
       const delaysMs = [29.7, 37.1, 43.9, 53.3, 61.7, 71.9, 83.3, 97.1];
       const numCh = delaysMs.length;
       const delays = delaysMs.map(ms => Math.max(4, Math.round((ms / 1000) * sr)));
@@ -1975,13 +1800,11 @@
           const dBuf = bufs[c];
           const p = ptrs[c];
           const delayed = dBuf[p];
-          // Tiefpass-Dämpfung im Feedback (warmer Plate-Charakter)
           lpState[c] = lpState[c] * damp + delayed * (1 - damp);
           chOut[c] = lpState[c] * gains[c];
           sum += chOut[c];
         }
 
-        // Schnelle Hadamard-ähnliche Mischmatrix (2-Stufen Butterfly)
         const mean = (2 * sum) / numCh;
         for (let c = 0; c < numCh; c++) {
           const mixed = chOut[c] - mean + xIn * invSqrtN;
@@ -1992,7 +1815,6 @@
         fdnOut[i] *= invSqrtN * 0.65;
       }
 
-      // 4. Nachgeschalteter Allpass-Diffusor für seidige Fahne
       const allpass = (input, delayMs, g) => {
         const d = Math.max(1, Math.round((delayMs / 1000) * sr));
         const buf = new Float32Array(d);
@@ -2011,7 +1833,6 @@
 
       const wetTail = allpass(allpass(fdnOut, 11.3, 0.7), 5.9, 0.65);
 
-      // 5. Sanftes Ausklingen + Wet/Dry-Balance (Snare bleibt vorne, Fahne dahinter)
       const out = new Float32Array(totalLen);
       const fadeStart = Math.max(samples.length, totalLen - Math.round(0.25 * sr));
       const wetGain = Math.pow(wet, 0.78) * 1.18;
@@ -2051,8 +1872,27 @@
       return buf;
     }
 
+    function applyFadeEnvelopeOffline(samples, sampleRate, fadeSec = state.fx.fadeSec) {
+      if (!samples?.length) return new Float32Array(0);
+      const sec = Math.max(0, Math.min(5, Number(fadeSec) || 0));
+      if (sec <= 1e-6) return new Float32Array(samples);
+      const sr = Math.max(200, Math.round(sampleRate || getServerSampleRate()));
+      const total = samples.length;
+      const fadeLen = Math.min(Math.floor(total * 0.5), Math.max(1, Math.round(sec * sr)));
+      const out = new Float32Array(samples);
+
+      for (let i = 0; i < fadeLen; i++) {
+        out[i] *= i / fadeLen;
+      }
+      for (let k = 0; k < fadeLen; k++) {
+        const idx = total - 1 - k;
+        if (idx >= 0) out[idx] *= k / fadeLen;
+      }
+      return out;
+    }
+
     async function renderArrangementMixSamples(tracksToRender, targetSampleRate) {
-      const sr = targetSampleRate || getServerSampleRate(); syncActiveSlicePitchSnapshot();
+      const sr = targetSampleRate || getServerSampleRate();
       const maxSlot = getArrangementMaxBlockIndex(tracksToRender); if (maxSlot < 0) return new Float32Array(0);
       const blocks = []; let totalLen = 0;
       for (let slot = 0; slot <= maxSlot; slot++) {
@@ -2062,7 +1902,7 @@
           for (const c of t.clips) {
             if ((Number.isFinite(c.slot) ? Math.max(0, Math.floor(c.slot)) : 0) !== slot) continue;
             let decoded; try { decoded = await ensureSliceCached(c.sliceIndex); } catch (_) { continue; }
-            const seg = renderSliceWithPitchRules(decoded.samples, sr, getClipPitchTracks(c), true);
+            const seg = new Float32Array(decoded.samples);
             entries.push({ samples: seg, gain: Number.isFinite(t.gain) ? t.gain : 1.0 });
             if (seg.length > blockLen) blockLen = seg.length;
           }
@@ -2075,24 +1915,75 @@
       return applyArrangementFxOffline(out, sr, state.fx);
     }
 
+    function applyPlayAllFadeEnvelope(gainNode, ctx, durationSec) {
+      const sec = Math.max(0, Math.min(5, Number(state.fx.fadeSec) || 0));
+      const now = ctx.currentTime;
+      const safeDur = Math.max(0.05, Number(durationSec) || 0.05);
+      const fade = Math.min(sec, safeDur * 0.48);
+
+      gainNode.gain.cancelScheduledValues(now);
+      if (fade <= 1e-6) {
+        gainNode.gain.setValueAtTime(1.0, now);
+        return;
+      }
+      const fadeOutStart = Math.max(now + fade, now + safeDur - fade);
+      gainNode.gain.setValueAtTime(0.0001, now);
+      gainNode.gain.linearRampToValueAtTime(1.0, now + fade);
+      gainNode.gain.setValueAtTime(1.0, fadeOutStart);
+      gainNode.gain.linearRampToValueAtTime(0.0001, now + safeDur);
+    }
+
     async function playArrangementTracks(trackId = null) {
-      if ((trackId === null && state.arrPlayingAll) || (trackId !== null && state.arrPlayingTrackId === trackId)) { stopArrangementAudio(); return; }
-      const tracks = trackId === null ? state.arrangementTracks : state.arrangementTracks.filter(t => t.id === trackId);
+      const isPlayAll = trackId === null;
+      if ((isPlayAll && state.arrPlayingAll) || (!isPlayAll && state.arrPlayingTrackId === trackId)) {
+        stopArrangementAudio();
+        return;
+      }
+      const tracks = isPlayAll ? state.arrangementTracks : state.arrangementTracks.filter(t => t.id === trackId);
       const sr = getServerSampleRate(), statusEl = document.getElementById("arr-status");
-      if (statusEl) statusEl.textContent = "Rendere FX...";
+      if (statusEl) statusEl.textContent = "Rendering FX...";
       const mix = await renderArrangementMixSamples(tracks, sr);
-      if (!mix?.length) { if (statusEl) statusEl.textContent = "Keine Clips in aktiven Spuren."; return; }
-      stopSliceAudio(state.playOffsetSec); stopSongAudio(getSongPlayheadSec()); stopArrangementAudio();
-      const ctx = await ensureAudioCtx(), buf = ctx.createBuffer(1, mix.length, sr); buf.copyToChannel(mix, 0);
-      const src = ctx.createBufferSource(); src.buffer = buf; src.connect(ctx.destination); src.onended = stopArrangementAudio; src.start(0);
-      state.arrSources = [src]; state.arrPlayingAll = trackId === null; state.arrPlayingTrackId = trackId; renderArrangement();
+      if (!mix?.length) {
+        if (statusEl) statusEl.textContent = "No clips in active tracks.";
+        return;
+      }
+      stopSliceAudio(state.playOffsetSec);
+      stopSongAudio(getSongPlayheadSec());
+      stopArrangementAudio();
+
+      const ctx = await ensureAudioCtx();
+      const buf = ctx.createBuffer(1, mix.length, sr);
+      buf.copyToChannel(mix, 0);
+      const src = ctx.createBufferSource();
+      src.buffer = buf;
+
+      if (isPlayAll) {
+        const gainNode = ctx.createGain();
+        applyPlayAllFadeEnvelope(gainNode, ctx, buf.duration);
+        src.connect(gainNode);
+        gainNode.connect(ctx.destination);
+        state.arrGainNode = gainNode;
+      } else {
+        src.connect(ctx.destination);
+        state.arrGainNode = null;
+      }
+
+      src.onended = () => {
+        if (state.arrSources.includes(src)) stopArrangementAudio();
+      };
+      state.arrSources = [src];
+      state.arrPlayingAll = isPlayAll;
+      state.arrPlayingTrackId = trackId;
+      src.start(0);
+      updateTransportButtons();
+      renderArrangement();
     }
 
     function placeClipInTrackSlot(targetTrack, targetSlot, payload) {
       const slot = Math.max(0, Math.floor(targetSlot));
       if (payload.type === "pool") {
         targetTrack.clips = targetTrack.clips.filter(c => (c.slot ?? 0) !== slot);
-        targetTrack.clips.push({ id: state.nextArrClipId++, slot, sliceIndex: payload.sliceIndex, pitchTracks: clonePitchTracksSnapshot(payload.pitchTracks || []) });
+        targetTrack.clips.push({ id: state.nextArrClipId++, slot, sliceIndex: payload.sliceIndex });
       } else if (payload.type === "clip") {
         const srcTrack = state.arrangementTracks.find(t => t.id === payload.fromTrackId);
         const idx = srcTrack?.clips.findIndex(c => c.id === payload.clipId) ?? -1; if (idx === -1) return;
@@ -2105,12 +1996,12 @@
       const pool = document.getElementById("arr-clip-pool"), list = document.getElementById("arr-tracks-list"), status = document.getElementById("arr-status");
       if (!pool || !list) return;
       const sr = getServerSampleRate(), lengths = getSliceLengths();
-      pool.innerHTML = `<div class="clip-pool-label">Slice-Pool (per Drag &amp; Drop in ein Grid-Feld ziehen · nimmt aktive Pitch-Spuren des Slices mit)</div>`;
+      pool.innerHTML = `<div class="clip-pool-label">Slice Pool (drag and drop into a grid slot)</div>`;
       for (let i = 0; i < lengths.length; i++) {
         const gen = isGeneratedSlice(i), chip = document.createElement("div");
         chip.className = "slice-drag-chip" + (gen ? " generated" : ""); chip.draggable = true;
         chip.textContent = `${gen ? `NEW #${i}` : `Slice ${i}`} (${((lengths[i] || 0) / sr).toFixed(1)}s)`;
-        chip.addEventListener("dragstart", () => { syncActiveSlicePitchSnapshot(); state.dragPayload = { type: "pool", sliceIndex: i, pitchTracks: clonePitchTracksSnapshot(i === state.activeSlice ? state.pitchTracks : (state.slicePitchSnapshot.get(i) || [])) }; });
+        chip.addEventListener("dragstart", () => { state.dragPayload = { type: "pool", sliceIndex: i }; });
         chip.addEventListener("dragend", () => { state.dragPayload = null; });
         pool.appendChild(chip);
       }
@@ -2123,7 +2014,7 @@
         const nameInp = document.createElement("input"); nameInp.type = "text"; nameInp.className = "arr-track-name"; nameInp.value = track.name;
         nameInp.addEventListener("input", () => { track.name = nameInp.value; });
         const ctrls = document.createElement("div"); ctrls.className = "arr-track-controls";
-        const activeBtn = document.createElement("button"); activeBtn.type = "button"; activeBtn.className = "track-toggle" + (track.active ? " active" : ""); activeBtn.textContent = track.active ? "Aktiv" : "Mute";
+        const activeBtn = document.createElement("button"); activeBtn.type = "button"; activeBtn.className = "track-toggle" + (track.active ? " active" : ""); activeBtn.textContent = track.active ? "Active" : "Mute";
         activeBtn.addEventListener("click", () => { track.active = !track.active; renderArrangement(); });
         const gainInp = document.createElement("input"); gainInp.type = "range"; gainInp.min = "0"; gainInp.max = "1.5"; gainInp.step = "any"; gainInp.value = String(track.gain); gainInp.style.width = "84px";
         gainInp.addEventListener("input", () => { track.gain = parseFloat(gainInp.value); });
@@ -2138,10 +2029,9 @@
           cell.addEventListener("drop", e => { e.preventDefault(); e.stopPropagation(); cell.classList.remove("drag-over"); if (state.dragPayload) { placeClipInTrackSlot(track, slot, state.dragPayload); state.dragPayload = null; renderArrangement(); } });
           const clip = clipBySlot.get(slot);
           if (clip) {
-            const gen = isGeneratedSlice(clip.sliceIndex), activePt = getClipPitchTracks(clip).filter(p => p.active);
+            const gen = isGeneratedSlice(clip.sliceIndex);
             const clipEl = document.createElement("div"); clipEl.className = "arr-clip" + (gen ? " generated" : ""); clipEl.draggable = true;
             const title = document.createElement("span"); title.textContent = gen ? `NEW #${clip.sliceIndex}` : `Slice ${clip.sliceIndex}`; clipEl.appendChild(title);
-            if (activePt.length) { const b = document.createElement("span"); b.className = "clip-pitch-badge"; b.textContent = `${activePt.length}× (${activePt.map(p => `${p.pitch.toFixed(2)}x`).join(",")})`; clipEl.appendChild(b); }
             clipEl.addEventListener("dragstart", e => { e.stopPropagation(); state.dragPayload = { type: "clip", fromTrackId: track.id, clipId: clip.id }; });
             clipEl.addEventListener("dragend", () => { state.dragPayload = null; });
             const rm = document.createElement("button"); rm.type = "button"; rm.textContent = "×";
@@ -2159,7 +2049,10 @@
         actions.append(playBtn, delBtn); row.append(meta, lane, actions); list.appendChild(row);
       }
       const playAllBtn = document.getElementById("btn-arr-play-all");
-      if (playAllBtn) { playAllBtn.classList.toggle("playing", state.arrPlayingAll); playAllBtn.textContent = state.arrPlayingAll ? "Alle Spuren Stop" : "Alle Spuren Play"; }
+      if (playAllBtn) {
+        playAllBtn.classList.toggle("playing", state.arrPlayingAll);
+        playAllBtn.textContent = state.arrPlayingAll ? "Stop All Tracks" : "Play All Tracks";
+      }
       if (status) status.textContent = `${totalClips} Clip${totalClips === 1 ? "" : "s"} · ${getArrangementTotalSec().toFixed(2)}s`;
     }
 
@@ -2182,34 +2075,12 @@
       return { cols, bins, data: spec };
     }
 
-    function drawPitchTrackOverlays(ctx, totalSec, w, h, viewStart = 0, span = 1) {
-      if (totalSec <= 0) return;
-      const normToX = n => ((n - viewStart) / span) * w;
-      for (const track of state.pitchTracks) {
-        const range = getEffectiveTrackRangeSec(track); if (!range) continue;
-        const col = getTrackColor(track.id), isSelected = track.id === state.selectedPitchTrackId;
-        const sx0 = normToX(range.start / totalSec), sx1 = normToX(range.end / totalSec);
-        if (sx1 < 0 || sx0 > w) continue;
-        ctx.fillStyle = rgbStr(col, track.active ? 0.16 : (isSelected ? 0.11 : 0.06));
-        ctx.fillRect(sx0, 0, Math.max(2, sx1 - sx0), h);
-        ctx.strokeStyle = rgbStr(col, isSelected ? 0.95 : (track.active ? 0.72 : 0.42));
-        ctx.lineWidth = isSelected ? 2.4 : 1.3;
-        if (range.implicit) ctx.setLineDash([6, 4]);
-        ctx.beginPath(); ctx.moveTo(sx0, 0); ctx.lineTo(sx0, h); ctx.moveTo(sx1, 0); ctx.lineTo(sx1, h); ctx.stroke();
-        ctx.setLineDash([]);
-        ctx.fillStyle = rgbStr(col, isSelected ? 0.95 : 0.65);
-        ctx.fillRect(sx0 - 4, h * 0.5 - 18, 8, 36); ctx.fillRect(sx1 - 4, h * 0.5 - 18, 8, 36);
-        ctx.fillStyle = rgbStr(col, 0.95); ctx.font = "bold 10px ui-monospace, monospace";
-        ctx.fillText(`P#${track.id}`, Math.min(w - 30, Math.max(4, sx0 + 6)), 14 + (track.id - 1) * 12);
-      }
-    }
-
     function drawSpectrogram() {
       const canvas = document.getElementById("slice-spec-canvas"); if (!canvas) return;
       const ctx = canvas.getContext("2d"), w = canvas.width, h = canvas.height;
       ctx.fillStyle = "#06080d"; ctx.fillRect(0, 0, w, h);
       const samples = state.sliceSamples;
-      if (!samples?.length) { ctx.fillStyle = "#7f97b5"; ctx.font = "11px ui-monospace, monospace"; ctx.fillText("Spektrogramm (Solar Cyan → Magenta) — wartet auf Slice", 12, h / 2 + 4); return; }
+      if (!samples?.length) { ctx.fillStyle = "#7f97b5"; ctx.font = "11px ui-monospace, monospace"; ctx.fillText("Spectrogram (Solar Cyan → Magenta) — waiting for slice", 12, h / 2 + 4); return; }
       if (!state.spectrogramData || state.spectrogramSampleLen !== samples.length) { state.spectrogramData = computeSpectrogram(samples, getServerSampleRate(), 180, 64); state.spectrogramSampleLen = samples.length; }
       const spec = state.spectrogramData; if (!spec) return;
       const span = 1.0 / state.sliceZoom, viewStart = state.sliceViewStart, normToX = n => ((n - viewStart) / span) * w;
@@ -2228,7 +2099,6 @@
         }
       }
       const totalSec = samples.length / getServerSampleRate();
-      drawPitchTrackOverlays(ctx, totalSec, w, h, viewStart, span);
       const px = normToX(getCurrentSlicePlayheadSec() / totalSec);
       ctx.strokeStyle = "rgba(255,255,255,0.8)"; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.moveTo(px, 0); ctx.lineTo(px, h); ctx.stroke();
     }
@@ -2302,16 +2172,33 @@
       document.getElementById("val-reverb").textContent = `${Math.round(state.fx.reverb * 100)}%`;
       document.getElementById("val-reverb-decay").textContent = `${Number(state.fx.reverbDecaySec ?? 1.6).toFixed(1)}s`;
       document.getElementById("val-echo").textContent = `${state.fx.echoSec.toFixed(2)}s`;
+      const fadeSec = Math.max(0, Math.min(5, Number(state.fx.fadeSec ?? DEFAULT_FADE_SEC)));
+      document.getElementById("val-fade").textContent = `${fadeSec.toFixed(2)}s`;
       document.getElementById("val-tempo").textContent = `${state.fx.tempo.toFixed(2)}x`;
       document.getElementById("val-gain").textContent = `${state.fx.gainDb > 0 ? "+" : ""}${state.fx.gainDb.toFixed(1)} dB`;
     }
-    function applyLiveFxParams() { updateFxLabels(); }
     function rgbStr(c, a = 1) { return a < 1 ? `rgba(${c[0]},${c[1]},${c[2]},${a})` : `rgb(${c[0]},${c[1]},${c[2]})`; }
     function maxBaseSamples() { const l = getSliceLengths(), b = l.slice(0, state.baseSliceCount || l.length), p = b.length ? b : l; return state.baseMaxSamples || (p.length ? Math.max(...p) : null); }
     function maxSliceSeconds() { const cap = maxBaseSamples(), sr = getServerSampleRate(); return (!cap || sr <= 0) ? 30.0 : Math.max(3.0, Number((cap / sr).toFixed(2))); }
     function parseDurationSec() { const v = parseFloat(String(document.getElementById("inp-sec")?.value ?? "").replace(",", ".")); return Number.isFinite(v) ? Math.max(0.25, Math.min(30.0, v)) : 7.0; }
     function clampDurationInput(commitEmpty = false) { const inp = document.getElementById("inp-sec"); if (!inp) return 7.0; const v = parseFloat(String(inp.value ?? "").replace(",", ".")); if (!Number.isFinite(v)) { if (commitEmpty) inp.value = "7.0"; return 7.0; } const c = Math.max(0.25, Math.min(30.0, v)); if (c !== v) inp.value = String(c); return c; }
-    function updateTransportButtons() { const s = document.getElementById("btn-song-toggle"); if (s) { s.classList.toggle("playing", state.songPlaying); s.innerHTML = state.songPlaying ? "&#9632;" : "&#9654;"; } const l = document.getElementById("btn-wave-toggle"); if (l) { l.classList.toggle("playing", state.playSliceLoop); l.innerHTML = state.playSliceLoop ? "&#9632;" : "&#9654;"; } }
+    function parseWalkSlices() { const inp = document.getElementById("inp-walk-slices"); const v = parseInt(String(inp?.value ?? "1"), 10); const c = Number.isFinite(v) ? Math.max(1, Math.min(64, v)) : 1; if (inp) inp.value = String(c); return c; }
+    function parseMorphCurve() {
+      const sel = document.getElementById("sel-morph-curve");
+      const val = String(sel?.value ?? state.morphCurve ?? "linear").toLowerCase();
+      const curve = val === "smoothstep" ? "smoothstep" : "linear";
+      state.morphCurve = curve;
+      if (sel) sel.value = curve;
+      return curve;
+    }
+    function updateTransportButtons() {
+      const s = document.getElementById("btn-song-toggle");
+      if (s) { s.classList.toggle("playing", state.songPlaying); s.innerHTML = state.songPlaying ? "&#9632;" : "&#9654;"; }
+      const l = document.getElementById("btn-wave-toggle");
+      if (l) { l.classList.toggle("playing", Boolean(state.activeSource)); l.innerHTML = state.activeSource ? "&#9632;" : "&#9654;"; }
+      const playAllBtn = document.getElementById("btn-arr-play-all");
+      if (playAllBtn) { playAllBtn.classList.toggle("playing", state.arrPlayingAll); playAllBtn.textContent = state.arrPlayingAll ? "Stop All Tracks" : "Play All Tracks"; }
+    }
     function isGeneratedSlice(idx) { return state.generatedSlices.has(idx) || state.localGeneratedSlices.has(idx); }
 
     function projectLatent3dCloudForSlice(hVec) {
@@ -2328,18 +2215,35 @@
 
     function computeCloudBounds() {
       const hVecs = state.data?.h_vecs || [];
-      let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity, minZ = Infinity, maxZ = -Infinity;
-      const inc = p => { if (!p || p.length < 3) return; const [x, y, z] = p; if ([x, y, z].every(Number.isFinite)) { minX = Math.min(minX, x); maxX = Math.max(maxX, x); minY = Math.min(minY, y); maxY = Math.max(maxY, y); minZ = Math.min(minZ, z); maxZ = Math.max(maxZ, z); } };
-      for (let i = 0; i < hVecs.length; i++) for (const p of projectLatent3dCloudForSlice(hVecs[i])) inc(p);
-      if (state.latentValues?.length) for (const p of projectLatent3dCloudForSlice(state.latentValues)) inc(p);
-      inc(state.sphereAnchor); inc([0, 0, 0]);
-      if (!Number.isFinite(minX)) return { min: [-1, -1, -1], max: [1, 1, 1], maxAbs: 1 };
-      const pad = (a, b) => { const p = Math.max(0.15, Math.max(0.2, b - a) * 0.12); return [a - p, b + p]; };
-      const [bx0, bx1] = pad(minX, maxX), [by0, by1] = pad(minY, maxY), [bz0, bz1] = pad(minZ, maxZ);
-      return { min: [bx0, by0, bz0], max: [bx1, by1, bz1], maxAbs: Math.max(0.25, Math.abs(bx0), Math.abs(bx1), Math.abs(by0), Math.abs(by1), Math.abs(bz0), Math.abs(bz1)) };
+      let maxAbs = 0;
+      const inc = p => {
+        if (!p || p.length < 3) return;
+        for (let i = 0; i < 3; i++) {
+          const v = p[i];
+          if (typeof v === "number" && Number.isFinite(v)) {
+            maxAbs = Math.max(maxAbs, Math.abs(v));
+          }
+        }
+      };
+      for (let i = 0; i < hVecs.length; i++) {
+        for (const p of projectLatent3dCloudForSlice(hVecs[i])) inc(p);
+      }
+      if (state.latentValues?.length) {
+        for (const p of projectLatent3dCloudForSlice(state.latentValues)) inc(p);
+      }
+      inc(state.sphereAnchor);
+      const half = Math.max(0.25, maxAbs * 1.05);
+      return {
+        min: [-half, -half, -half],
+        max: [half, half, half],
+        maxAbs: half,
+      };
     }
 
-    function clampAnchorToCloudBounds(a) { const b = computeCloudBounds(); return [0, 1, 2].map(i => Math.max(b.min[i], Math.min(b.max[i], Number.isFinite(a[i]) ? a[i] : 0))); }
+    function clampAnchorToCloudBounds(a) {
+      const b = computeCloudBounds();
+      return [0, 1, 2].map(i => Math.max(b.min[i], Math.min(b.max[i], Number.isFinite(a[i]) ? a[i] : 0)));
+    }
 
     function anchorToLatentVector(ax, ay, az) {
       const dims = getLatentDims(), sx = clampLatent(ax), sy = clampLatent(ay), sz = clampLatent(az);
@@ -2351,33 +2255,35 @@
 
     function placeLatentAtCanvasPoint(sxCanvas, syCanvas) {
       const proj = state.lastProjection; if (!proj) return;
-      const { maxAbs, scale, cx, cyScreen, cy, sy, cp, sp, fov } = proj;
+      const { scale, cx, cyScreen, cy, sy, cp, sp } = proj;
       const cur = clampAnchorToCloudBounds(state.sphereAnchor);
       const x0c = cur[0] * cy - cur[2] * sy, z0c = cur[0] * sy + cur[2] * cy, z1c = cur[1] * sp + z0c * cp;
-      const denom = Math.max(1e-3, scale * Math.max(0.05, fov / Math.max(0.5, fov + z1c / maxAbs)));
-      const xCam = (sxCanvas - cx) / denom, yCam = -(syCanvas - cyScreen) / denom, y1 = yCam * cp + z1c * sp, z0 = -yCam * sp + z1c * cp;
+      const denom = Math.max(1e-3, scale);
+      const xCam = (sxCanvas - cx) / denom, yCam = -(syCanvas - cyScreen) / denom;
+      const y1 = yCam * cp + z1c * sp, z0 = -yCam * sp + z1c * cp;
       const next = clampAnchorToCloudBounds([xCam * cy + z0 * sy, y1, -xCam * sy + z0 * cy]);
       state.sphereAnchor = next; state.latentValues = anchorToLatentVector(next[0], next[1], next[2]);
       syncFaderInputsFromState(); state.dirtyCloud = true;
     }
 
     function savePointJson() {
-      syncActiveSlicePitchSnapshot();
       const tpl = parseInt(document.getElementById("sel-template").value, 10);
+      const walkTotal = state.walkSteps.length;
       const payload = {
         format: "neuroloop-point-v1", saved_at: new Date().toISOString(), active_slice: state.activeSlice,
-        template_slice: Number.isFinite(tpl) ? tpl : null, duration_sec: parseDurationSec(),
+        template_slice: Number.isFinite(tpl) ? tpl : null, duration_sec: parseDurationSec(), walk_slices: parseWalkSlices(),
+        morph_curve: parseMorphCurve(), export_fade: Boolean(state.exportFade),
         m_mix_grid: state.mixMatrixGrid, m_mix_custom: state.mixMatrixCustom,
-        chunk_walk: state.walkSteps.map(s => ({ duration_sec: s.durationSec, latent: toLatentPayloadVector(s.latent) })),
-        fx: { ...state.fx }, pitch_tracks: clonePitchTracksSnapshot(),
-        arrangement_tracks: state.arrangementTracks.map(t => ({ id: t.id, name: t.name, active: t.active, gain: t.gain, clips: t.clips.map(c => ({ id: c.id, slot: c.slot ?? 0, sliceIndex: c.sliceIndex, pitchTracks: clonePitchTracksSnapshot(c.pitchTracks || []) })) })),
+        chunk_walk: state.walkSteps.map((s, idx) => ({ duration_sec: isAnchorChunk(idx, walkTotal) ? 0 : Math.max(0.05, Number(s.durationSec) || 0.05), latent: toLatentPayloadVector(s.latent) })),
+        fx: { ...state.fx },
+        arrangement_tracks: state.arrangementTracks.map(t => ({ id: t.id, name: t.name, active: t.active, gain: t.gain, clips: t.clips.map(c => ({ id: c.id, slot: c.slot ?? 0, sliceIndex: c.sliceIndex })) })),
         latent_dims: getLatentDims(), sphere_anchor: clampAnchorToCloudBounds(state.sphereAnchor).map(v => Number(v.toFixed(4))),
         latent_coords: toLatentPayloadVector(state.latentValues).map(v => Number(v.toFixed(4))),
       };
       const blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" }), url = URL.createObjectURL(blob);
       const a = document.createElement("a"); a.href = url; a.download = `neuroloop-point-slice-${state.activeSlice}.json`; document.body.appendChild(a); a.click(); a.remove();
       setTimeout(() => URL.revokeObjectURL(url), 1000);
-      const st = document.getElementById("gen-status"); st.className = "status ok"; st.textContent = `JSON gespeichert (${a.download}).`;
+      const st = document.getElementById("gen-status"); st.className = "status ok"; st.textContent = `Saved JSON (${a.download}).`;
     }
 
     async function loadPointJsonFile(file) {
@@ -2388,20 +2294,60 @@
         if (Array.isArray(p.sphere_anchor) && p.sphere_anchor.length >= 3) state.sphereAnchor = clampAnchorToCloudBounds(p.sphere_anchor);
         if (Array.isArray(p.m_mix_grid)) { state.mixMatrixGrid = normalizeMatrixFromApi(p.m_mix_grid); state.mixMatrixCustom = Boolean(p.m_mix_custom); renderMixMatrixTable(); }
         if (Array.isArray(p.latent_coords) && p.latent_coords.length) state.latentValues = Array.from({ length: dims }, (_, i) => clampToFaderBound(p.latent_coords[i] ?? 0, i));
-        if (Array.isArray(p.chunk_walk)) { state.walkSteps = p.chunk_walk.filter(s => Array.isArray(s.latent)).map(s => ({ durationSec: Math.max(0.1, Number(s.duration_sec) || 2.0), latent: toLatentPayloadVector(s.latent) })); renderWalkSteps(); }
-        if (Number.isFinite(p.duration_sec)) document.getElementById("inp-sec").value = String(Math.max(0.25, Math.min(30.0, p.duration_sec)));
-        if (p.fx) { state.fx = { reverb: Math.max(0, Math.min(1, p.fx.reverb ?? 0)), reverbDecaySec: Math.max(0.2, Math.min(8.0, p.fx.reverbDecaySec ?? 1.6)), echoSec: Math.max(0, Math.min(10, p.fx.echoSec ?? 0)), tempo: Math.max(0.5, Math.min(2, p.fx.tempo ?? 1)), gainDb: Math.max(-24, Math.min(12, p.fx.gainDb ?? 0)) }; syncFxControls(); }
-        buildFaders(); state.dirtyCloud = true; st.className = "status ok"; st.textContent = `JSON geladen (${file.name}).`;
-      } catch (_) { st.className = "status err"; st.textContent = "Ungültige JSON-Datei."; }
+        if (Array.isArray(p.chunk_walk)) {
+          const arr = p.chunk_walk.filter(s => Array.isArray(s.latent));
+          const sliceSec = getCurrentSliceLengthSec();
+          let prevPos = 0;
+          state.walkSteps = arr.map((s, idx) => {
+            if (idx === 0) {
+              prevPos = 0;
+              return { durationSec: 0, latent: toLatentPayloadVector(s.latent) };
+            }
+            const rawSec = Number(s.duration_sec);
+            const nextPos = Number.isFinite(rawSec) && rawSec > 0 ? Number(rawSec.toFixed(2)) : Number((prevPos + sliceSec).toFixed(2));
+            prevPos = nextPos;
+            return { durationSec: nextPos, latent: toLatentPayloadVector(s.latent) };
+          });
+          renderWalkSteps();
+        }
+        if (typeof p.morph_curve === "string") {
+          const c = p.morph_curve.toLowerCase() === "smoothstep" ? "smoothstep" : "linear";
+          state.morphCurve = c;
+          const sel = document.getElementById("sel-morph-curve");
+          if (sel) sel.value = c;
+        }
+        if (typeof p.export_fade === "boolean") {
+          state.exportFade = p.export_fade;
+          const chk = document.getElementById("chk-export-fade");
+          if (chk) chk.checked = state.exportFade;
+        }
+        if (Number.isFinite(p.duration_sec) && document.getElementById("inp-sec")) document.getElementById("inp-sec").value = String(Math.max(0.25, Math.min(30.0, p.duration_sec)));
+        if (Number.isFinite(p.walk_slices)) document.getElementById("inp-walk-slices").value = String(Math.max(1, Math.min(64, Math.round(p.walk_slices))));
+        if (p.fx) { state.fx = { reverb: Math.max(0, Math.min(1, p.fx.reverb ?? 0)), reverbDecaySec: Math.max(0.2, Math.min(8.0, p.fx.reverbDecaySec ?? 1.6)), echoSec: Math.max(0, Math.min(10, p.fx.echoSec ?? 0)), fadeSec: Math.max(0, Math.min(5, p.fx.fadeSec ?? DEFAULT_FADE_SEC)), tempo: Math.max(0.5, Math.min(2, p.fx.tempo ?? 1)), gainDb: Math.max(-24, Math.min(12, p.fx.gainDb ?? 0)) }; syncFxControls(); }
+        buildFaders(); state.dirtyCloud = true; st.className = "status ok"; st.textContent = `Loaded JSON (${file.name}).`;
+      } catch (_) { st.className = "status err"; st.textContent = "Invalid JSON file."; }
+    }
+
+    function setFadeSeconds(value) {
+      const clamped = Math.max(0, Math.min(5, Number.isFinite(value) ? value : DEFAULT_FADE_SEC));
+      state.fx.fadeSec = clamped;
+      const rng = document.getElementById("rng-fade-sec");
+      const inp = document.getElementById("inp-fade-sec");
+      if (rng) rng.value = String(clamped);
+      if (inp && document.activeElement !== inp) inp.value = clamped.toFixed(2);
+      updateFxLabels();
     }
 
     function syncFxControls() {
       document.getElementById("rng-reverb").value = String(state.fx.reverb);
       document.getElementById("rng-reverb-decay").value = String(state.fx.reverbDecaySec ?? 1.6);
       document.getElementById("rng-echo").value = String(state.fx.echoSec);
+      const fadeSec = Math.max(0, Math.min(5, Number(state.fx.fadeSec ?? DEFAULT_FADE_SEC)));
+      document.getElementById("rng-fade-sec").value = String(fadeSec);
+      document.getElementById("inp-fade-sec").value = fadeSec.toFixed(2);
       document.getElementById("rng-tempo").value = String(state.fx.tempo);
       document.getElementById("rng-gain").value = String(state.fx.gainDb);
-      applyLiveFxParams();
+      updateFxLabels();
     }
 
     function encodeWav16Bit(samples, sampleRate) {
@@ -2413,14 +2359,15 @@
     }
 
     async function exportCurrentSliceWav() {
-      syncActiveSlicePitchSnapshot();
       const st = document.getElementById("export-status"), sr = getServerSampleRate();
-      const mix = await renderArrangementMixSamples(state.arrangementTracks, sr);
-      if (!mix?.length) { st.className = "status err"; st.textContent = "Keine Clips in aktiven Arrangement-Spuren."; return; }
+      let mix = await renderArrangementMixSamples(state.arrangementTracks, sr);
+      if (!mix?.length) { st.className = "status err"; st.textContent = "No clips in active arrangement tracks."; return; }
+      const useFade = Boolean(state.exportFade);
+      if (useFade) mix = applyFadeEnvelopeOffline(mix, sr, state.fx.fadeSec);
       const url = URL.createObjectURL(encodeWav16Bit(mix, sr)), a = document.createElement("a");
       a.href = url; a.download = "neuroloop-arrangement.wav"; document.body.appendChild(a); a.click(); a.remove();
       setTimeout(() => URL.revokeObjectURL(url), 1000);
-      st.className = "status ok"; st.textContent = `WAV exportiert: ${a.download} (${mix.length} Samples @ ${sr} Hz)`;
+      st.className = "status ok"; st.textContent = `Exported WAV: ${a.download} (${mix.length} samples @ ${sr} Hz, ${useFade ? `fade ${Number(state.fx.fadeSec).toFixed(2)}s` : "no fade"})`;
     }
 
     function drawWaveform() {
@@ -2451,423 +2398,384 @@
           if (px === 0) ctx.moveTo(px, yMin); ctx.lineTo(px, yMin); ctx.lineTo(px, yMax);
         }
         ctx.stroke();
-      }
+      } else { ctx.fillStyle = "#7f97b5"; ctx.font = "12px ui-monospace, monospace"; ctx.fillText(state.songError || "Loading song waveform...", 16, h / 2); }
       if (totalSec > 0) { const px = normToX(playSec / totalSec); ctx.strokeStyle = "#ffffff"; ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(px, 0); ctx.lineTo(px, h); ctx.stroke(); }
-      const info = document.getElementById("song-info");
-      if (info) info.textContent = totalSec > 0 ? `${playSec.toFixed(2)}s / ${totalSec.toFixed(2)}s · ${state.songZoom > 1.01 ? "Drag: Scrollen · " : ""}Klick/Tap: Seek` : (state.songError || "Kein Song");
+      document.getElementById("song-info").textContent = `${playSec.toFixed(2)}s / ${totalSec.toFixed(2)}s · ${state.songZoom.toFixed(1)}x`;
     }
 
-    function drawCloud3D(nowMs = 0) {
+    function getCurrentSlicePlayheadSec() {
+      const sr = getServerSampleRate(), dur = state.sliceSamples?.length ? state.sliceSamples.length / sr : 0; if (dur <= 0) return 0;
+      if (state.activeSource && state.audioCtx) { const el = Math.max(0, state.audioCtx.currentTime - state.playStartedAtCtx), pos = state.playOffsetSec + el; return state.playSliceLoop ? pos % dur : Math.min(dur, pos); }
+      return Math.max(0, Math.min(dur, state.playOffsetSec));
+    }
+
+    function drawSliceWave() {
+      const canvas = document.getElementById("slice-wave-canvas"), ctx = canvas.getContext("2d"), w = canvas.width, h = canvas.height;
+      ctx.fillStyle = "#06080d"; ctx.fillRect(0, 0, w, h);
+      const samples = state.sliceSamples, sr = getServerSampleRate(), span = 1.0 / state.sliceZoom, viewStart = state.sliceViewStart, normToX = n => ((n - viewStart) / span) * w;
+      if (!samples?.length) { ctx.fillStyle = "#7f97b5"; ctx.font = "12px ui-monospace, monospace"; ctx.fillText("No slice loaded yet — click Generate or pick a slice.", 16, h / 2); return; }
+      const total = samples.length, dur = total / sr, playSec = getCurrentSlicePlayheadSec(), grad = ctx.createLinearGradient(0, 0, w, 0);
+      grad.addColorStop(0, "#18f2ff"); grad.addColorStop(0.55, "#ff2ea6"); grad.addColorStop(1, "#ffb84d");
+      ctx.strokeStyle = grad; ctx.lineWidth = 1.6; ctx.beginPath();
+      for (let px = 0; px < w; px++) {
+        const i0 = Math.max(0, Math.floor((viewStart + (px / w) * span) * total)), i1 = Math.max(i0 + 1, Math.min(total, Math.ceil((viewStart + ((px + 1) / w) * span) * total)));
+        let minV = 1, maxV = -1; for (let i = i0; i < i1; i += Math.max(1, Math.floor((i1 - i0) / 16))) { const v = samples[i]; if (v < minV) minV = v; if (v > maxV) maxV = v; }
+        const yMin = (0.5 - maxV * 0.46) * h, yMax = (0.5 - minV * 0.46) * h;
+        if (px === 0) ctx.moveTo(px, yMin); ctx.lineTo(px, yMin); ctx.lineTo(px, yMax);
+      }
+      ctx.stroke();
+      const px = normToX(playSec / dur); ctx.strokeStyle = "#ffffff"; ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(px, 0); ctx.lineTo(px, h); ctx.stroke();
+      ctx.fillStyle = "#e9f6ff"; ctx.font = "12px ui-monospace, monospace"; ctx.fillText(`${state.sliceLabel} · ${state.sliceZoom.toFixed(1)}x`, 12, 20);
+      document.getElementById("wave-time").textContent = `${playSec.toFixed(2)}s / ${dur.toFixed(2)}s · ${state.playSliceLoop ? "Loop" : "Once"}`;
+    }
+
+    function project3d(p, yaw, pitch, scale, cx, cyScreen) {
+      const cy = Math.cos(yaw), sy = Math.sin(yaw), cp = Math.cos(pitch), sp = Math.sin(pitch);
+      const x0 = p[0] * cy - p[2] * sy, z0 = p[0] * sy + p[2] * cy, y1 = p[1] * cp - z0 * sp, z1 = p[1] * sp + z0 * cp;
+      return { x: cx + x0 * scale, y: cyScreen - y1 * scale, z: z1 };
+    }
+
+    function drawCloud() {
       const canvas = document.getElementById("cloud-canvas"), ctx = canvas.getContext("2d"), w = canvas.width, h = canvas.height;
       ctx.fillStyle = "#06080d"; ctx.fillRect(0, 0, w, h);
-      const d = state.data; if (!d?.h_vecs?.length) return;
-      const bounds = computeCloudBounds(), { maxAbs, min: bMin, max: bMax } = bounds;
+      const hVecs = state.data?.h_vecs || [], bounds = computeCloudBounds(), half = bounds.maxAbs;
+      const scale = Math.min(w, h) * 0.34 * state.camZoom / Math.max(0.25, half), cx = w * 0.5 + state.camPanX, cyScreen = h * 0.5 + state.camPanY;
       const cy = Math.cos(state.camYaw), sy = Math.sin(state.camYaw), cp = Math.cos(state.camPitch), sp = Math.sin(state.camPitch);
-      const scale = Math.min(w, h) * 0.34 * state.camZoom / maxAbs, cx = w * 0.5 + state.camPanX, cyScreen = h * 0.5 + state.camPanY, fov = 3.2;
-      state.lastProjection = { maxAbs, scale, cx, cyScreen, cy, sy, cp, sp, fov };
-      const project = p => { const x0 = p[0] * cy - p[2] * sy, z0 = p[0] * sy + p[2] * cy, y1 = p[1] * cp - z0 * sp, z1 = p[1] * sp + z0 * cp, pr = Math.max(0.05, fov / Math.max(0.5, fov + z1 / maxAbs)); return [cx + x0 * scale * pr, cyScreen - y1 * scale * pr, z1]; };
-      const corners = [[bMin[0],bMin[1],bMin[2]],[bMax[0],bMin[1],bMin[2]],[bMax[0],bMax[1],bMin[2]],[bMin[0],bMax[1],bMin[2]],[bMin[0],bMin[1],bMax[2]],[bMax[0],bMin[1],bMax[2]],[bMax[0],bMax[1],bMax[2]],[bMin[0],bMax[1],bMax[2]]].map(project);
-      ctx.strokeStyle = "rgba(24, 242, 255, 0.34)"; ctx.lineWidth = 1.4;
-      for (const [a, b] of [[0,1],[1,2],[2,3],[3,0],[4,5],[5,6],[6,7],[7,4],[0,4],[1,5],[2,6],[3,7]]) { ctx.beginPath(); ctx.moveTo(corners[a][0], corners[a][1]); ctx.lineTo(corners[b][0], corners[b][1]); ctx.stroke(); }
-      const items = [];
-      for (let i = 0; i < d.h_vecs.length; i++) {
-        const cloud = projectLatent3dCloudForSlice(d.h_vecs[i]), col = SOLAR_PALETTE[i % SOLAR_PALETTE.length], isActive = i === state.activeSlice, isGen = isGeneratedSlice(i);
-        cloud.forEach((p, g) => { const pr = project(p); items.push({ kind: "slice", idx: i, group: g, x: pr[0], y: pr[1], z: pr[2], col, isActive, isGen, r: isActive ? 10 : 7 }); });
+      state.lastProjection = { scale, cx, cyScreen, cy, sy, cp, sp };
+      const corners = [[-half, -half, -half], [half, -half, -half], [half, half, -half], [-half, half, -half], [-half, -half, half], [half, -half, half], [half, half, half], [-half, half, half]].map(c => project3d(c, state.camYaw, state.camPitch, scale, cx, cyScreen));
+      const edges = [[0,1],[1,2],[2,3],[3,0],[4,5],[5,6],[6,7],[7,4],[0,4],[1,5],[2,6],[3,7]];
+      ctx.strokeStyle = "rgba(24,242,255,0.22)"; ctx.lineWidth = 1;
+      for (const [a, b] of edges) { ctx.beginPath(); ctx.moveTo(corners[a].x, corners[a].y); ctx.lineTo(corners[b].x, corners[b].y); ctx.stroke(); }
+      const pts = [];
+      for (let s = 0; s < hVecs.length; s++) {
+        const col = SOLAR_PALETTE[s % SOLAR_PALETTE.length], cloud = projectLatent3dCloudForSlice(hVecs[s]);
+        for (let g = 0; g < cloud.length; g++) { const pr = project3d(cloud[g], state.camYaw, state.camPitch, scale, cx, cyScreen); pts.push({ x: pr.x, y: pr.y, z: pr.z, world: cloud[g], r: g === 0 ? 7 : 4.2, color: rgbStr(col, g === 0 ? 0.96 : 0.72), active: s === state.activeSlice, sliceIdx: s, rgb: col }); }
       }
-      const anchor = clampAnchorToCloudBounds(state.sphereAnchor), prLive = project(anchor);
-      state.liveScreenPos = [prLive[0], prLive[1]];
-      items.push({ kind: "live", x: prLive[0], y: prLive[1], z: prLive[2], r: state.draggingPoint ? 14 : 11.5 });
-      items.sort((a, b) => a.z - b.z);
-      for (const it of items) {
-        if (it.kind === "slice") {
-          ctx.beginPath(); ctx.arc(it.x, it.y, it.r, 0, Math.PI * 2); ctx.fillStyle = rgbStr(it.col, it.isActive ? 0.98 : 0.72); ctx.fill();
-          ctx.strokeStyle = it.isActive ? "#ffffff" : "rgba(233,246,255,0.45)"; ctx.lineWidth = it.isActive ? 2.4 : 1.1; ctx.stroke();
-          if (it.group === 0) { ctx.fillStyle = "#ffffff"; ctx.font = "11px ui-monospace, monospace"; ctx.fillText(it.isGen ? `NEW#${it.idx}` : `S${it.idx}`, it.x + it.r + 4, it.y + 4); }
+      const curCloud = projectLatent3dCloudForSlice(state.latentValues);
+      for (let g = 0; g < curCloud.length; g++) { const pr = project3d(curCloud[g], state.camYaw, state.camPitch, scale, cx, cyScreen); pts.push({ x: pr.x, y: pr.y, z: pr.z, world: curCloud[g], r: g === 0 ? 8.5 : 4.5, color: "#ffffff", active: true, ring: true, sliceIdx: -1, rgb: [24, 242, 255] }); }
+
+      const maxWorldDist = Math.max(1e-3, half * 2.2);
+      const pairMeta = new Map();
+      const nearestForNode = Array.from({ length: pts.length }, () => []);
+
+      for (let i = 0; i < pts.length; i++) {
+        for (let j = i + 1; j < pts.length; j++) {
+          const pA = pts[i], pB = pts[j];
+          const dx = pA.world[0] - pB.world[0];
+          const dy = pA.world[1] - pB.world[1];
+          const dz = pA.world[2] - pB.world[2];
+          const dist3d = Math.hypot(dx, dy, dz);
+          const prox = Math.max(0, Math.min(1, 1 - dist3d / maxWorldDist));
+          const weight = Math.pow(prox, 1.75);
+          const isCurrentLink = pA.ring || pB.ring;
+          const isSameSlice = pA.sliceIdx >= 0 && pA.sliceIdx === pB.sliceIdx;
+          const key = `${i}:${j}`;
+          pairMeta.set(key, { i, j, dist3d, weight, isCurrentLink, isSameSlice, tetherBoost: 0 });
+          nearestForNode[i].push({ j, dist3d, key });
+          nearestForNode[j].push({ j: i, dist3d, key });
+        }
+      }
+
+      for (let i = 0; i < pts.length; i++) {
+        const neighbors = nearestForNode[i].sort((a, b) => a.dist3d - b.dist3d);
+        const take = Math.min(2, neighbors.length);
+        for (let k = 0; k < take; k++) {
+          const meta = pairMeta.get(neighbors[k].key);
+          if (meta) meta.tetherBoost = Math.max(meta.tetherBoost, k === 0 ? 1.0 : 0.55);
+        }
+      }
+
+      const links = [];
+      for (const meta of pairMeta.values()) {
+        const pA = pts[meta.i], pB = pts[meta.j];
+        const baseWidth = (meta.isCurrentLink ? 0.65 : 0.35) + meta.weight * (meta.isCurrentLink ? 2.1 : 1.65);
+        const tetherWidth = meta.tetherBoost * 0.55;
+        const width = Math.max(baseWidth, meta.tetherBoost > 0 ? 0.65 + tetherWidth : 0);
+
+        const baseAlpha = (meta.isCurrentLink ? 0.045 : 0.02) + meta.weight * (meta.isCurrentLink ? 0.22 : (meta.isSameSlice ? 0.16 : 0.13));
+        const tetherAlpha = meta.tetherBoost * (meta.isCurrentLink ? 0.16 : 0.11);
+        const alpha = Math.max(baseAlpha, tetherAlpha);
+
+        const col = meta.isCurrentLink
+          ? [255, 46, 166]
+          : (meta.isSameSlice ? [24, 242, 255] : [146, 178, 255]);
+        links.push({
+          x1: pA.x,
+          y1: pA.y,
+          x2: pB.x,
+          y2: pB.y,
+          z: (pA.z + pB.z) * 0.5,
+          alpha,
+          col,
+          width,
+        });
+      }
+
+      const drawables = [
+        ...links.map(l => ({ kind: "link", z: l.z, l })),
+        ...pts.map(p => ({ kind: "node", z: p.z, p })),
+      ];
+      drawables.sort((a, b) => a.z - b.z);
+
+      for (const item of drawables) {
+        if (item.kind === "link") {
+          const { l } = item;
+          ctx.strokeStyle = `rgba(${l.col[0]},${l.col[1]},${l.col[2]},${l.alpha.toFixed(3)})`;
+          ctx.lineWidth = l.width;
+          ctx.beginPath();
+          ctx.moveTo(l.x1, l.y1);
+          ctx.lineTo(l.x2, l.y2);
+          ctx.stroke();
         } else {
-          const pulse = 0.5 + 0.5 * Math.sin(nowMs * 0.007);
-          ctx.beginPath(); ctx.arc(it.x, it.y, it.r + 5 + pulse * 4, 0, Math.PI * 2); ctx.strokeStyle = `rgba(255,46,166,${0.35 + pulse * 0.35})`; ctx.stroke();
-          ctx.beginPath(); ctx.arc(it.x, it.y, it.r, 0, Math.PI * 2); ctx.fillStyle = "#ff2ea6"; ctx.fill(); ctx.strokeStyle = "#18f2ff"; ctx.lineWidth = 2.5; ctx.stroke();
+          const { p } = item;
+          ctx.fillStyle = p.color; ctx.beginPath(); ctx.arc(p.x, p.y, p.r, 0, Math.PI * 2); ctx.fill();
+          if (p.ring) { ctx.strokeStyle = "#ff2ea6"; ctx.lineWidth = 2; ctx.stroke(); }
         }
       }
       document.getElementById("cam-info").textContent = `yaw ${state.camYaw.toFixed(2)} · pitch ${state.camPitch.toFixed(2)} · zoom ${state.camZoom.toFixed(2)}x`;
     }
 
-    function getCurrentSlicePlayheadSec() { const sr = getServerSampleRate(), s = state.sliceSamples; if (!s?.length) return 0; const dur = s.length / sr; return (state.playSliceLoop && state.activeSource && state.audioCtx) ? (state.playOffsetSec + Math.max(0, state.audioCtx.currentTime - state.playStartedAtCtx)) % dur : Math.max(0, Math.min(dur, state.playOffsetSec)); }
-
-    function drawSliceWaveform() {
-      const canvas = document.getElementById("slice-wave-canvas"), ctx = canvas.getContext("2d"), w = canvas.width, h = canvas.height;
-      ctx.fillStyle = "#06080d"; ctx.fillRect(0, 0, w, h);
-      const samples = state.sliceSamples, sr = getServerSampleRate(), totalSec = samples?.length ? samples.length / sr : 0, playSec = getCurrentSlicePlayheadSec();
-      const span = 1.0 / state.sliceZoom, viewStart = state.sliceViewStart, normToX = n => ((n - viewStart) / span) * w;
-      if (samples?.length) {
-        const total = samples.length, grad = ctx.createLinearGradient(0, 0, w, 0); grad.addColorStop(0, "#18f2ff"); grad.addColorStop(0.55, "#ff2ea6"); grad.addColorStop(1, "#ffb84d");
-        ctx.strokeStyle = grad; ctx.lineWidth = 2.0; ctx.beginPath();
-        for (let px = 0; px < w; px++) {
-          const i0 = Math.max(0, Math.floor((viewStart + (px / w) * span) * total)), i1 = Math.max(i0 + 1, Math.min(total, Math.ceil((viewStart + ((px + 1) / w) * span) * total)));
-          let minV = 1, maxV = -1; for (let i = i0; i < i1; i += Math.max(1, Math.floor((i1 - i0) / 16))) { const v = samples[i]; if (v < minV) minV = v; if (v > maxV) maxV = v; }
-          const yMin = (0.5 - maxV * 0.45) * h, yMax = (0.5 - minV * 0.45) * h;
-          if (px === 0) ctx.moveTo(px, yMin); ctx.lineTo(px, yMin); ctx.lineTo(px, yMax);
+    function renderSlicePills() {
+      const pills = document.getElementById("slice-pills"), legend = document.getElementById("fader-legend"), sel = document.getElementById("sel-template");
+      const hVecs = state.data?.h_vecs || [];
+      const origCount = Math.min(hVecs.length, state.baseSliceCount || hVecs.length);
+      pills.innerHTML = ""; legend.innerHTML = ""; sel.innerHTML = "";
+      for (let i = 0; i < hVecs.length; i++) {
+        const col = SOLAR_PALETTE[i % SOLAR_PALETTE.length], gen = isGeneratedSlice(i), label = gen ? `NEW #${i}` : `Slice ${i}`;
+        if (i < origCount && !gen) {
+          const pill = document.createElement("div"); pill.className = "pill" + (i === state.activeSlice ? " active" : ""); pill.innerHTML = `<span class="dot" style="background:${rgbStr(col)}"></span>${label}`;
+          pill.addEventListener("click", () => selectSlice(i)); pills.appendChild(pill);
         }
-        ctx.stroke();
-        drawPitchTrackOverlays(ctx, totalSec, w, h, viewStart, span);
-        const px = normToX(playSec / totalSec); ctx.strokeStyle = "#ffffff"; ctx.lineWidth = 2.2; ctx.beginPath(); ctx.moveTo(px, 0); ctx.lineTo(px, h); ctx.stroke();
+        const tag = document.createElement("span"); tag.className = "tag"; tag.innerHTML = `<span class="dot" style="background:${rgbStr(col)}"></span>${label}`; legend.appendChild(tag);
+        const opt = document.createElement("option"); opt.value = String(i); opt.textContent = label; if (i === state.activeSlice) opt.selected = true; sel.appendChild(opt);
       }
-      const timeEl = document.getElementById("wave-time"); if (timeEl) timeEl.textContent = `${playSec.toFixed(2)}s / ${totalSec.toFixed(2)}s · ${state.playSliceLoop ? "Loop" : "Stop"}`;
+      renderArrangement();
     }
 
-    function renderSlicePills() { const wrap = document.getElementById("slice-pills"); wrap.innerHTML = ""; const n = state.data?.h_vecs?.length || 0; for (let i = 0; i < n; i++) { const col = SOLAR_PALETTE[i % SOLAR_PALETTE.length], gen = isGeneratedSlice(i), p = document.createElement("div"); p.className = "pill" + (i === state.activeSlice ? " active" : "") + (gen ? " generated" : ""); p.innerHTML = `<span class="dot" style="background:${rgbStr(col)}"></span>${gen ? `NEW #${i}` : `Slice ${i}`}`; p.addEventListener("click", () => selectSlice(i)); wrap.appendChild(p); } }
-    function renderTemplateSelect() { const sel = document.getElementById("sel-template"), n = state.data?.h_vecs?.length || 0; sel.innerHTML = ""; for (let i = 0; i < n; i++) { const o = document.createElement("option"); o.value = String(i); o.textContent = isGeneratedSlice(i) ? `NEW #${i} (Latent)` : `Slice ${i} (Latent)`; sel.appendChild(o); } sel.value = String(Math.min(state.activeSlice, Math.max(0, n - 1))); }
-    function renderFaderLegend() { const legend = document.getElementById("fader-legend"), n = state.data?.h_vecs?.length || 0; legend.innerHTML = `<span>Slice-Grenzen (unten/oben je Dimension):</span>`; for (let i = 0; i < n; i++) { const col = SOLAR_PALETTE[i % SOLAR_PALETTE.length], gen = isGeneratedSlice(i), tag = document.createElement("span"); tag.className = "tag"; tag.innerHTML = `<span class="dot" style="background:${rgbStr(col)}"></span>${gen ? `NEW #${i}` : `S${i}`}`; legend.appendChild(tag); } }
+    async function ensureAudioCtx() {
+      if (!state.audioCtx) {
+        const ctx = new (window.AudioContext || window.webkitAudioContext)();
+        ctx.onstatechange = () => {
+          if (ctx.state === "suspended" || ctx.state === "interrupted") {
+            if (state.activeSource) stopSliceAudio(getCurrentSlicePlayheadSec());
+            if (state.songPlaying) stopSongAudio(getSongPlayheadSec());
+            if (state.arrSources.length) stopArrangementAudio();
+            updateTransportButtons();
+          }
+        };
+        state.audioCtx = ctx;
+      }
+      if (state.audioCtx.state === "suspended") await state.audioCtx.resume();
+      return state.audioCtx;
+    }
 
-    async function ensureAudioCtx() { if (!state.audioCtx) state.audioCtx = new (window.AudioContext || window.webkitAudioContext)(); if (state.audioCtx.state === "suspended") await state.audioCtx.resume(); return state.audioCtx; }
-    function stopSliceAudio(resetOffsetTo = null) { if (state.activeSource) { const s = state.activeSource; state.activeSource = null; s.onended = null; try { s.stop(); } catch (_) {} try { s.disconnect(); } catch (_) {} } if (resetOffsetTo !== null) state.playOffsetSec = resetOffsetTo; state.playSliceLoop = false; updateTransportButtons(); state.dirtySliceWave = true; state.dirtySpec = true; }
-    async function startSliceLoop(offsetSec = 0) { if (!state.sliceSamples?.length) return; stopSongAudio(getSongPlayheadSec()); stopArrangementAudio(); stopPitchTrackAudio(); const ctx = await ensureAudioCtx(); stopSliceAudio(offsetSec); const sr = getServerSampleRate(), rendered = renderSliceWithPitchRules(state.sliceSamples, sr, state.pitchTracks, false), buf = ctx.createBuffer(1, rendered.length, sr); buf.copyToChannel(rendered, 0); const src = ctx.createBufferSource(); src.buffer = buf; src.loop = true; src.connect(ctx.destination); const safeOffset = ((offsetSec % (buf.duration || 1)) + (buf.duration || 1)) % (buf.duration || 1); state.activeSource = src; state.playSliceLoop = true; state.playOffsetSec = safeOffset; state.playStartedAtCtx = ctx.currentTime; src.start(0, safeOffset); updateTransportButtons(); state.dirtySliceWave = true; state.dirtySpec = true; }
-    async function toggleSliceLoop() { if (state.playSliceLoop) stopSliceAudio(getCurrentSlicePlayheadSec()); else await startSliceLoop(state.playOffsetSec); }
+    function stopSliceAudio(resetOffsetTo = null) {
+      if (state.activeSource) { const s = state.activeSource; state.activeSource = null; s.onended = null; try { s.stop(); } catch (_) {} try { s.disconnect(); } catch (_) {} }
+      state.playSliceLoop = false;
+      if (resetOffsetTo !== null) state.playOffsetSec = resetOffsetTo;
+      updateTransportButtons(); state.dirtySliceWave = true; state.dirtySpec = true;
+    }
+
+    async function playSliceFrom(targetSec, keepLoop = state.playSliceLoop) {
+      if (!state.sliceSamples?.length) return;
+      stopSongAudio(getSongPlayheadSec()); stopArrangementAudio();
+      const ctx = await ensureAudioCtx(), sr = getServerSampleRate(), dur = state.sliceSamples.length / sr;
+      const safeSec = Math.max(0, Math.min(Math.max(0, dur - 0.01), targetSec));
+      stopSliceAudio(safeSec);
+      const buf = ctx.createBuffer(1, state.sliceSamples.length, sr); buf.copyToChannel(state.sliceSamples, 0);
+      const src = ctx.createBufferSource(); src.buffer = buf; src.loop = Boolean(keepLoop); src.connect(ctx.destination);
+      src.onended = () => { if (state.activeSource === src) { state.activeSource = null; state.playSliceLoop = false; state.playOffsetSec = 0; updateTransportButtons(); state.dirtySliceWave = true; state.dirtySpec = true; } };
+      state.activeSource = src; state.playSliceLoop = Boolean(keepLoop); state.playOffsetSec = safeSec; state.playStartedAtCtx = ctx.currentTime;
+      src.start(0, safeSec); updateTransportButtons(); state.dirtySliceWave = true; state.dirtySpec = true;
+    }
+
+    async function generateSlice() {
+      const btn = document.getElementById("btn-generate"), st = document.getElementById("gen-status");
+      btn.disabled = true; st.className = "status"; st.textContent = "Generating...";
+      try {
+        const dims = getLatentDims(), walkSlices = parseWalkSlices(), xfadeSamples = Math.max(0, parseInt(document.getElementById("inp-xfade-samples").value || "0", 10) || 0), morphCurve = parseMorphCurve(), mMixPayload = getMixMatrixPayload();
+        const payload = { latent: toLatentPayloadVector(state.latentValues), walk_slices: walkSlices, xfade_samples: xfadeSamples, morph_curve: morphCurve, normalize: true };
+        if (mMixPayload) payload.m_mix = mMixPayload;
+        if (state.walkSteps.length > 0) { const totalSteps = state.walkSteps.length; payload.chunk_walk = state.walkSteps.map((s, idx) => ({ duration_sec: isAnchorChunk(idx, totalSteps) ? 0 : Math.max(0.05, Number(s.durationSec) || 0.05), latent: toLatentPayloadVector(s.latent) })); }
+        const res = await fetch("/generate", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const wavBuf = await res.arrayBuffer(), sr = parseWavSampleRate(wavBuf) || getServerSampleRate(), decoded = decodeWavPcm16Mono(wavBuf);
+        if (!decoded?.samples?.length) throw new Error("Empty WAV");
+        const samples = decoded.samples, durSec = samples.length / sr, peak = res.headers.get("X-Peak") || "?";
+        const newIdx = state.data.h_vecs.length; state.data.h_vecs.push(toLatentPayloadVector(state.latentValues));
+        state.data.slice_lengths = [...(state.data.slice_lengths || []), samples.length];
+        state.generatedSlices.add(newIdx); state.lastGeneratedSlice = { index: newIdx, label: `NEW #${newIdx}` };
+        state.localGeneratedSlices.set(newIdx, { samples, sampleRate: sr }); state.sliceSampleCache.set(newIdx, { samples, sampleRate: sr });
+        state.sliceSamples = samples; state.sliceSampleRate = sr; state.sliceLabel = `NEW #${newIdx}`;
+        state.spectrogramData = null; state.sliceZoom = 1.0; state.sliceViewStart = 0.0;
+        document.getElementById("m-slices").textContent = String(state.data.h_vecs.length);
+        renderSlicePills(); state.dirtyCloud = true; state.dirtySliceWave = true; state.dirtySpec = true;
+        st.className = "status ok"; st.textContent = `Generated ${durSec.toFixed(2)}s (${walkSlices} slices, ${morphCurve}, peak ${peak})`;
+        await playSliceFrom(0, true);
+      } catch (err) { st.className = "status err"; st.textContent = `Generate failed: ${err.message}`; }
+      finally { btn.disabled = false; }
+    }
 
     async function loadSongWaveform() {
       try {
         const res = await fetch("/song", { cache: "no-store" }); if (!res.ok) throw new Error(`HTTP ${res.status}`);
-        const buf = await res.arrayBuffer(), wavSr = parseWavSampleRate(buf), decoded = decodeWavPcm16Mono(buf);
-        if (wavSr) state.serverSampleRate = wavSr;
-        if (decoded) { state.songSamples = decoded.samples; state.songSampleRate = decoded.sampleRate; state.serverSampleRate = decoded.sampleRate; state.songError = null; }
-        state.dirtyWave = true; drawWaveform();
-      } catch (err) { if (!state.songSamples?.length) state.songError = `Song nicht ladbar (${err.message})`; }
-      state.dirtyWave = true;
+        const buf = await res.arrayBuffer(), decoded = decodeWavPcm16Mono(buf); if (!decoded?.samples?.length) throw new Error("Invalid song WAV");
+        state.songSamples = decoded.samples; state.songSampleRate = decoded.sampleRate || getServerSampleRate(); state.songError = null;
+        if (!state.sliceSamples?.length) { const e = await ensureSliceCached(0); state.sliceSamples = e.samples; state.sliceSampleRate = e.sampleRate; state.sliceLabel = "Slice 0"; state.dirtySliceWave = true; state.dirtySpec = true; }
+        state.dirtyWave = true;
+      } catch (err) { state.songError = `Song load error: ${err.message}`; state.dirtyWave = true; }
     }
 
-    function setInteractionMode(mode) { state.interactionMode = mode; state.draggingPoint = false; state.pointPointerId = null; const c = document.getElementById("cloud-canvas"); c.classList.toggle("point-mode", mode === "point"); document.getElementById("btn-mode-camera").classList.toggle("mode-active", mode === "camera"); document.getElementById("btn-mode-point").classList.toggle("mode-active", mode === "point"); }
-
-    function bindCloudControls() {
-      const canvas = document.getElementById("cloud-canvas");
-      document.getElementById("btn-mode-camera").addEventListener("click", () => setInteractionMode("camera"));
-      document.getElementById("btn-mode-point").addEventListener("click", () => setInteractionMode("point"));
-      document.getElementById("btn-zoom-in").addEventListener("click", () => { state.camZoom = Math.max(0.05, state.camZoom * 1.25); state.dirtyCloud = true; });
-      document.getElementById("btn-zoom-out").addEventListener("click", () => { state.camZoom = Math.max(0.05, state.camZoom / 1.25); state.dirtyCloud = true; });
-      document.getElementById("btn-reset-view").addEventListener("click", () => { state.camYaw = 0.62; state.camPitch = 0.42; state.camZoom = 1.0; state.camPanX = 0; state.camPanY = 0; state.dirtyCloud = true; });
-      document.getElementById("chk-auto-rot").addEventListener("change", e => { state.autoRot = e.target.checked; });
-      const coords = e => { const r = canvas.getBoundingClientRect(); return [(e.clientX - r.left) * (canvas.width / Math.max(1, r.width)), (e.clientY - r.top) * (canvas.height / Math.max(1, r.height))]; };
-      const syncPinchBaseline = () => {
-        if (state.activePointers.size === 2) {
-          const pts = Array.from(state.activePointers.values());
-          state.pinchStartDist = Math.max(1, Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y));
-          state.pinchStartZoom = state.camZoom;
-          state.pinchLastMid = { x: (pts[0].x + pts[1].x) * 0.5, y: (pts[0].y + pts[1].y) * 0.5 };
-          state.draggingPoint = false;
-          state.pointPointerId = null;
-        } else {
-          state.pinchStartDist = null;
-          state.pinchLastMid = null;
-        }
-      };
-      canvas.addEventListener("pointerdown", e => {
-        canvas.setPointerCapture(e.pointerId);
-        const [sx, sy] = coords(e);
-        state.activePointers.set(e.pointerId, { x: sx, y: sy });
-        if (state.activePointers.size >= 2) { syncPinchBaseline(); return; }
-        const near = state.liveScreenPos && Math.hypot(sx - state.liveScreenPos[0], sy - state.liveScreenPos[1]) <= 26;
-        if (state.interactionMode === "point" || near) { state.draggingPoint = true; state.pointPointerId = e.pointerId; placeLatentAtCanvasPoint(sx, sy); }
-      });
-      canvas.addEventListener("pointermove", e => {
-        const prev = state.activePointers.get(e.pointerId); if (!prev) return;
-        const [sx, sy] = coords(e);
-        state.activePointers.set(e.pointerId, { x: sx, y: sy });
-        if (state.activePointers.size >= 2 && state.pinchStartDist) {
-          const pts = Array.from(state.activePointers.values());
-          const dist = Math.max(1, Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y));
-          state.camZoom = Math.max(0.05, state.pinchStartZoom * (dist / state.pinchStartDist));
-          const mid = { x: (pts[0].x + pts[1].x) * 0.5, y: (pts[0].y + pts[1].y) * 0.5 };
-          if (state.pinchLastMid) {
-            state.camPanX += mid.x - state.pinchLastMid.x;
-            state.camPanY += mid.y - state.pinchLastMid.y;
-          }
-          state.pinchLastMid = mid;
-          state.dirtyCloud = true;
-          return;
-        }
-        if (state.draggingPoint && state.pointPointerId === e.pointerId) { placeLatentAtCanvasPoint(sx, sy); return; }
-        state.camYaw += (sx - prev.x) * 0.008; state.camPitch = Math.max(-1.45, Math.min(1.45, state.camPitch + (sy - prev.y) * 0.008)); state.dirtyCloud = true;
-      });
-      const rel = e => {
-        state.activePointers.delete(e.pointerId);
-        if (state.pointPointerId === e.pointerId) { state.draggingPoint = false; state.pointPointerId = null; }
-        if (canvas.hasPointerCapture(e.pointerId)) { try { canvas.releasePointerCapture(e.pointerId); } catch (_) {} }
-        syncPinchBaseline();
-      };
-      canvas.addEventListener("pointerup", rel); canvas.addEventListener("pointercancel", rel);
-      canvas.addEventListener("wheel", e => { e.preventDefault(); state.camZoom = Math.max(0.05, state.camZoom * (e.deltaY < 0 ? 1.15 : 1 / 1.15)); state.dirtyCloud = true; }, { passive: false });
+    function setInteractionMode(mode) {
+      state.interactionMode = mode; const c = document.getElementById("cloud-canvas");
+      document.getElementById("btn-mode-camera").classList.toggle("mode-active", mode === "camera");
+      document.getElementById("btn-mode-point").classList.toggle("mode-active", mode === "point");
+      c.classList.toggle("point-mode", mode === "point");
+      document.getElementById("mode-hint").textContent = mode === "point" ? "Point: tap/drag to move latent" : "Camera: 1-finger = Rotate · 2-finger = Pan & Pinch Zoom";
     }
 
-    function bindWaveformControls() {
-      const songCanvas = document.getElementById("wave-canvas"), sliceCanvas = document.getElementById("slice-wave-canvas");
+    function wireEvents() {
       document.getElementById("btn-song-zoom-in").addEventListener("click", () => setSongZoomAtRatio(state.songZoom * 1.5, 0.5));
       document.getElementById("btn-song-zoom-out").addEventListener("click", () => setSongZoomAtRatio(state.songZoom / 1.5, 0.5));
       document.getElementById("btn-song-zoom-reset").addEventListener("click", () => { state.songZoom = 1.0; state.songViewStart = 0.0; clampSongView(); });
-      document.getElementById("btn-song-toggle").addEventListener("click", async () => state.songPlaying ? stopSongAudio(getSongPlayheadSec()) : playSongFrom(state.songOffsetSec));
+      document.getElementById("btn-song-toggle").addEventListener("click", () => { if (state.songPlaying) stopSongAudio(getSongPlayheadSec()); else playSongFrom(getSongPlayheadSec()); });
 
-      const songSeekAtClientX = async clientX => {
-        const r = songCanvas.getBoundingClientRect(), dur = getSongDurationSec();
-        if (dur <= 0) return;
-        const ratio = Math.max(0, Math.min(1, (clientX - r.left) / Math.max(1, r.width)));
-        const t = (state.songViewStart + ratio * (1 / state.songZoom)) * dur;
-        if (state.songPlaying) await playSongFrom(t);
-        else { state.songOffsetSec = t; state.dirtyWave = true; }
-      };
-
-      songCanvas.addEventListener("pointerdown", e => {
-        songCanvas.setPointerCapture(e.pointerId);
-        state.songPointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
-        if (state.songPointers.size === 2) {
-          const pts = Array.from(state.songPointers.values());
-          state.songPinchStartDist = Math.max(1, Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y));
-          state.songPinchStartZoom = state.songZoom;
-          state.songPanActive = false;
-          return;
-        }
-        state.songPanActive = true;
-        state.songPanPointerId = e.pointerId;
-        state.songPanLastX = e.clientX;
-        state.songPanMoved = false;
-        songCanvas.classList.add("panning");
+      const waveCanvas = document.getElementById("wave-canvas");
+      waveCanvas.addEventListener("pointerdown", e => {
+        waveCanvas.setPointerCapture(e.pointerId); state.songPointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+        if (state.songPointers.size >= 2) { const pts = [...state.songPointers.values()]; state.songPinchStartDist = Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y); state.songPinchStartZoom = state.songZoom; state.songPanActive = false; return; }
+        state.songPanActive = true; state.songPanPointerId = e.pointerId; state.songPanLastX = e.clientX; state.songPanMoved = false; waveCanvas.classList.add("panning");
       });
-
-      songCanvas.addEventListener("pointermove", e => {
-        if (!state.songPointers.has(e.pointerId)) return;
-        state.songPointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
-        if (state.songPointers.size === 2 && state.songPinchStartDist) {
-          const pts = Array.from(state.songPointers.values());
-          const dist = Math.max(1, Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y));
-          const r = songCanvas.getBoundingClientRect();
-          const midRatio = Math.max(0, Math.min(1, (((pts[0].x + pts[1].x) * 0.5) - r.left) / Math.max(1, r.width)));
-          setSongZoomAtRatio(state.songPinchStartZoom * (dist / state.songPinchStartDist), midRatio);
-          state.songPanMoved = true;
-          return;
-        }
-        if (state.songPanActive && state.songPanPointerId === e.pointerId) {
-          const dx = e.clientX - state.songPanLastX;
-          if (Math.abs(dx) > 3) state.songPanMoved = true;
-          state.songPanLastX = e.clientX;
-          if (state.songZoom > 1.001) {
-            const w = Math.max(1, songCanvas.getBoundingClientRect().width);
-            state.songViewStart -= (dx / w) * (1.0 / state.songZoom);
-            clampSongView();
-          }
-        }
+      waveCanvas.addEventListener("pointermove", e => {
+        if (!state.songPointers.has(e.pointerId)) return; state.songPointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+        if (state.songPointers.size >= 2 && state.songPinchStartDist) { const pts = [...state.songPointers.values()], dist = Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y); setSongZoomAtRatio(state.songPinchStartZoom * (dist / Math.max(1, state.songPinchStartDist)), 0.5); return; }
+        if (state.songPanActive && state.songPanPointerId === e.pointerId) { const dx = e.clientX - state.songPanLastX; if (Math.abs(dx) > 3) state.songPanMoved = true; state.songPanLastX = e.clientX; if (state.songZoom > 1.001) { state.songViewStart -= dx / Math.max(1, waveCanvas.clientWidth) / state.songZoom; clampSongView(); } }
       });
-
-      const relSong = async e => {
-        const wasTap = state.songPanActive && state.songPanPointerId === e.pointerId && !state.songPanMoved;
-        const clientX = e.clientX;
-        state.songPointers.delete(e.pointerId);
-        if (state.songPointers.size < 2) state.songPinchStartDist = null;
-        if (state.songPanPointerId === e.pointerId) {
-          state.songPanActive = false;
-          state.songPanPointerId = null;
-          songCanvas.classList.remove("panning");
-        }
-        if (songCanvas.hasPointerCapture(e.pointerId)) {
-          try { songCanvas.releasePointerCapture(e.pointerId); } catch (_) {}
-        }
-        if (wasTap) await songSeekAtClientX(clientX);
-      };
-      songCanvas.addEventListener("pointerup", relSong);
-      songCanvas.addEventListener("pointercancel", relSong);
-      songCanvas.addEventListener("wheel", e => {
-        e.preventDefault();
-        const r = songCanvas.getBoundingClientRect();
-        const ratio = Math.max(0, Math.min(1, (e.clientX - r.left) / Math.max(1, r.width)));
-        if (Math.abs(e.deltaX) > Math.abs(e.deltaY) && state.songZoom > 1.001) {
-          state.songViewStart += (e.deltaX / Math.max(1, r.width)) * (1.0 / state.songZoom);
-          clampSongView();
-        } else {
-          setSongZoomAtRatio(state.songZoom * (e.deltaY < 0 ? 1.2 : 1 / 1.2), ratio);
-        }
-      }, { passive: false });
+      const endSongPtr = e => { state.songPointers.delete(e.pointerId); if (state.songPointers.size < 2) state.songPinchStartDist = null; if (state.songPanPointerId === e.pointerId) { if (!state.songPanMoved && getSongDurationSec() > 0) { const rect = waveCanvas.getBoundingClientRect(), ratio = Math.max(0, Math.min(1, (e.clientX - rect.left) / Math.max(1, rect.width))), norm = state.songViewStart + ratio / state.songZoom; playSongFrom(norm * getSongDurationSec()); } state.songPanActive = false; state.songPanPointerId = null; waveCanvas.classList.remove("panning"); } };
+      waveCanvas.addEventListener("pointerup", endSongPtr); waveCanvas.addEventListener("pointercancel", endSongPtr);
 
       document.getElementById("btn-slice-zoom-in").addEventListener("click", () => setSliceZoomAtRatio(state.sliceZoom * 1.5, 0.5));
       document.getElementById("btn-slice-zoom-out").addEventListener("click", () => setSliceZoomAtRatio(state.sliceZoom / 1.5, 0.5));
       document.getElementById("btn-slice-zoom-reset").addEventListener("click", () => { state.sliceZoom = 1.0; state.sliceViewStart = 0.0; clampSliceView(); });
-      document.getElementById("btn-wave-toggle").addEventListener("click", toggleSliceLoop);
-      document.getElementById("btn-select-mode").addEventListener("click", () => { state.selectionMode = !state.selectionMode; updateSelectionUi(); updateWaveCursor(); });
-      document.getElementById("btn-clear-selection").addEventListener("click", () => { const t = getSelectedPitchTrack(); if (t) { t.startSec = null; t.endSec = null; updateSelectionUi(); syncLiveSliceLoopIfPlaying(); } });
-      document.getElementById("btn-add-pitch-track").addEventListener("click", () => { const id = state.nextPitchTrackId++; state.pitchTracks.push({ id, active: false, pitch: 1.0, playing: false, startSec: null, endSec: null }); state.selectedPitchTrackId = id; updateSelectionUi(); });
-      const toSec = cx => { const r = sliceCanvas.getBoundingClientRect(), totalSec = (state.sliceSamples?.length || 0) / getServerSampleRate(); return (state.sliceViewStart + Math.max(0, Math.min(1, (cx - r.left) / Math.max(1, r.width))) * (1 / state.sliceZoom)) * totalSec; };
-      sliceCanvas.addEventListener("pointerdown", e => {
-        sliceCanvas.setPointerCapture(e.pointerId);
-        const hit = hitTestPitchSelection(e.clientX);
-        if (hit) {
-          state.selectedPitchTrackId = hit.track.id;
-          hit.track.startSec = hit.range.start;
-          hit.track.endSec = hit.range.end;
-          hit.track.active = true;
-          state.selectionDrag = {
-            mode: hit.mode,
-            trackId: hit.track.id,
-            anchorSec: toSec(e.clientX),
-            origStartSec: hit.range.start,
-            origEndSec: hit.range.end,
-            startSec: hit.range.start,
-            currentSec: hit.range.end,
-          };
-          updateWaveCursor(e.clientX);
-          updateSelectionUi();
-          return;
-        }
-        if (state.selectionMode && state.sliceSamples?.length) {
-          const track = getSelectedPitchTrack();
-          if (track) {
-            const sec = toSec(e.clientX);
-            state.selectionDrag = { mode: "create", trackId: track.id, startSec: sec, currentSec: sec };
-            updateWaveCursor(e.clientX);
-            return;
-          }
-        }
-        state.scrubbingWave = true;
+      document.getElementById("btn-wave-toggle").addEventListener("click", () => { if (state.activeSource) stopSliceAudio(getCurrentSlicePlayheadSec()); else playSliceFrom(state.playOffsetSec, true); });
+      const sliceWaveCanvas = document.getElementById("slice-wave-canvas");
+      sliceWaveCanvas.addEventListener("pointerdown", e => {
+        if (!state.sliceSamples?.length) return;
+        const rect = sliceWaveCanvas.getBoundingClientRect(), ratio = Math.max(0, Math.min(1, (e.clientX - rect.left) / Math.max(1, rect.width)));
+        const dur = state.sliceSamples.length / getServerSampleRate(), targetSec = (state.sliceViewStart + ratio / state.sliceZoom) * dur;
+        state.playOffsetSec = targetSec; if (state.activeSource) playSliceFrom(targetSec, state.playSliceLoop); else { state.dirtySliceWave = true; state.dirtySpec = true; }
       });
-      sliceCanvas.addEventListener("pointermove", e => {
-        updateWaveCursor(e.clientX);
-        if (state.selectionDrag && state.sliceSamples?.length) {
-          const totalSec = state.sliceSamples.length / getServerSampleRate(), sec = toSec(e.clientX), track = state.pitchTracks.find(t => t.id === state.selectionDrag.trackId);
-          if (!track) return;
-          if (state.selectionDrag.mode === "create") {
-            state.selectionDrag.currentSec = sec;
-            track.startSec = Math.max(0, Math.min(totalSec, Math.min(state.selectionDrag.startSec, sec)));
-            track.endSec = Math.max(0, Math.min(totalSec, Math.max(state.selectionDrag.startSec, sec)));
-            track.active = true;
-          } else if (state.selectionDrag.mode === "move") {
-            const dur = state.selectionDrag.origEndSec - state.selectionDrag.origStartSec;
-            const ns = Math.max(0, Math.min(totalSec - dur, state.selectionDrag.origStartSec + sec - state.selectionDrag.anchorSec));
-            track.startSec = ns;
-            track.endSec = ns + dur;
-            track.active = true;
-          } else if (state.selectionDrag.mode === "resize-start") {
-            track.startSec = Math.max(0, Math.min(state.selectionDrag.origEndSec - 0.05, sec));
-            track.endSec = state.selectionDrag.origEndSec;
-            track.active = true;
-          } else if (state.selectionDrag.mode === "resize-end") {
-            track.startSec = state.selectionDrag.origStartSec;
-            track.endSec = Math.max(state.selectionDrag.origStartSec + 0.05, Math.min(totalSec, sec));
-            track.active = true;
-          }
-          syncActiveSlicePitchSnapshot();
-          state.dirtySliceWave = true; state.dirtySpec = true; updateSelectionUi(true);
-        } else if (state.scrubbingWave && state.sliceSamples?.length) {
-          const sec = toSec(e.clientX); state.playOffsetSec = sec; if (state.playSliceLoop) startSliceLoop(sec); else { state.dirtySliceWave = true; state.dirtySpec = true; }
-        }
-      });
-      sliceCanvas.addEventListener("pointerleave", () => { if (!state.selectionDrag) updateWaveCursor(null); });
-      const relS = e => {
-        if (e && sliceCanvas.hasPointerCapture(e.pointerId)) {
-          try { sliceCanvas.releasePointerCapture(e.pointerId); } catch (_) {}
-        }
-        const hadSelDrag = Boolean(state.selectionDrag);
-        state.selectionDrag = null;
-        state.scrubbingWave = false;
-        syncActiveSlicePitchSnapshot();
-        updateSelectionUi();
-        updateWaveCursor(e?.clientX ?? null);
-        if (hadSelDrag) syncLiveSliceLoopIfPlaying();
-      };
-      sliceCanvas.addEventListener("pointerup", relS); sliceCanvas.addEventListener("pointercancel", relS);
-    }
 
-    function bindFxControls() {
+      document.getElementById("btn-mode-camera").addEventListener("click", () => setInteractionMode("camera"));
+      document.getElementById("btn-mode-point").addEventListener("click", () => setInteractionMode("point"));
+      document.getElementById("btn-zoom-in").addEventListener("click", () => { state.camZoom = Math.min(5, state.camZoom * 1.25); state.dirtyCloud = true; });
+      document.getElementById("btn-zoom-out").addEventListener("click", () => { state.camZoom = Math.max(0.35, state.camZoom / 1.25); state.dirtyCloud = true; });
+      document.getElementById("btn-reset-view").addEventListener("click", () => { state.camYaw = 0.62; state.camPitch = 0.42; state.camZoom = 1.0; state.camPanX = 0; state.camPanY = 0; state.dirtyCloud = true; });
+      document.getElementById("chk-auto-rot").addEventListener("change", e => { state.autoRot = e.target.checked; });
+
+      const cloudCanvas = document.getElementById("cloud-canvas");
+      cloudCanvas.addEventListener("pointerdown", e => {
+        cloudCanvas.setPointerCapture(e.pointerId); state.activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+        if (state.activePointers.size >= 2) { const pts = [...state.activePointers.values()]; state.pinchStartDist = Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y); state.pinchStartZoom = state.camZoom; state.pinchLastMid = { x: (pts[0].x + pts[1].x) * 0.5, y: (pts[0].y + pts[1].y) * 0.5 }; state.draggingPoint = false; return; }
+        if (state.interactionMode === "point") { state.draggingPoint = true; state.pointPointerId = e.pointerId; cloudCanvas.classList.add("dragging"); const rect = cloudCanvas.getBoundingClientRect(); placeLatentAtCanvasPoint((e.clientX - rect.left) * (cloudCanvas.width / rect.width), (e.clientY - rect.top) * (cloudCanvas.height / rect.height)); }
+        else { state.draggingPoint = true; state.pointPointerId = e.pointerId; cloudCanvas.classList.add("dragging"); }
+      });
+      cloudCanvas.addEventListener("pointermove", e => {
+        const prev = state.activePointers.get(e.pointerId); if (!prev) return;
+        state.activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+        if (state.activePointers.size >= 2 && state.pinchStartDist) { const pts = [...state.activePointers.values()], dist = Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y), mid = { x: (pts[0].x + pts[1].x) * 0.5, y: (pts[0].y + pts[1].y) * 0.5 }; state.camZoom = Math.max(0.35, Math.min(5, state.pinchStartZoom * (dist / Math.max(1, state.pinchStartDist)))); if (state.pinchLastMid) { state.camPanX += mid.x - state.pinchLastMid.x; state.camPanY += mid.y - state.pinchLastMid.y; } state.pinchLastMid = mid; state.dirtyCloud = true; return; }
+        if (!state.draggingPoint || state.pointPointerId !== e.pointerId) return;
+        if (state.interactionMode === "point") { const rect = cloudCanvas.getBoundingClientRect(); placeLatentAtCanvasPoint((e.clientX - rect.left) * (cloudCanvas.width / rect.width), (e.clientY - rect.top) * (cloudCanvas.height / rect.height)); }
+        else { state.camYaw += (e.clientX - prev.x) * 0.01; state.camPitch = Math.max(-1.45, Math.min(1.45, state.camPitch + (e.clientY - prev.y) * 0.01)); state.dirtyCloud = true; }
+      });
+      const endCloudPtr = e => { state.activePointers.delete(e.pointerId); if (state.activePointers.size < 2) { state.pinchStartDist = null; state.pinchLastMid = null; } if (state.pointPointerId === e.pointerId) { state.draggingPoint = false; state.pointPointerId = null; cloudCanvas.classList.remove("dragging"); } };
+      cloudCanvas.addEventListener("pointerup", endCloudPtr); cloudCanvas.addEventListener("pointercancel", endCloudPtr);
+
+      document.getElementById("sel-template").addEventListener("change", e => selectSlice(parseInt(e.target.value, 10) || 0));
+      document.getElementById("btn-reset-faders").addEventListener("click", () => selectSlice(state.activeSlice));
+      document.getElementById("btn-random").addEventListener("click", () => {
+        const dims = getLatentDims();
+        state.latentValues = Array.from({ length: dims }, (_, d) => {
+          const { min, max } = getFaderBound(d);
+          return min + Math.random() * (max - min);
+        });
+        syncFaderInputsFromState();
+        state.dirtyCloud = true;
+      });
+      document.getElementById("btn-zero").addEventListener("click", () => { const dims = getLatentDims(); state.latentValues = Array.from({ length: dims }, (_, d) => clampToFaderBound(0, d)); syncFaderInputsFromState(); state.dirtyCloud = true; });
+      document.getElementById("btn-save-json").addEventListener("click", savePointJson);
+      document.getElementById("btn-load-json").addEventListener("click", () => document.getElementById("inp-json-file").click());
+      document.getElementById("inp-json-file").addEventListener("change", async e => { await loadPointJsonFile(e.target.files?.[0]); e.target.value = ""; });
+      document.getElementById("btn-generate").addEventListener("click", generateSlice);
+      document.getElementById("sel-morph-curve").addEventListener("change", () => parseMorphCurve());
+
+      document.getElementById("m-mix-head").addEventListener("click", e => { if (e.target.closest("#m-mix-actions")) return; setMatrixCollapsed(!state.mixMatrixCollapsed); });
+      document.getElementById("btn-m-col-swap").addEventListener("click", e => { e.stopPropagation(); swapMixColumns(); });
+      document.getElementById("btn-m-row-swap").addEventListener("click", e => { e.stopPropagation(); swapMixRows(); });
+      document.getElementById("btn-m-identity").addEventListener("click", e => { e.stopPropagation(); setMatrixIdentityFixedSize(); });
+      document.getElementById("btn-m-clear").addEventListener("click", e => { e.stopPropagation(); state.mixMatrixGrid = state.serverMixMatrix ? normalizeMatrixFromApi(state.serverMixMatrix) : null; state.mixMatrixCustom = false; renderMixMatrixTable(); });
+
+      document.getElementById("btn-walk-add-current").addEventListener("click", () => {
+        state.walkSteps.push({ durationSec: computeNextChunkPosSec(), latent: toLatentPayloadVector(state.latentValues) });
+        renderWalkSteps();
+      });
+      document.getElementById("btn-walk-add-random").addEventListener("click", () => {
+        const dims = getLatentDims();
+        state.walkSteps.push({
+          durationSec: computeNextChunkPosSec(),
+          latent: Array.from({ length: dims }, (_, d) => {
+            const { min, max } = getFaderBound(d);
+            return min + Math.random() * (max - min);
+          }),
+        });
+        renderWalkSteps();
+      });
+      document.getElementById("btn-walk-clear").addEventListener("click", () => { state.walkSteps = []; renderWalkSteps(); });
+
+      document.getElementById("btn-add-arr-track").addEventListener("click", () => { const id = state.nextArrTrackId++; state.arrangementTracks.push({ id, name: `Track ${id}`, active: true, gain: 1.0, clips: [] }); renderArrangement(); });
+      document.getElementById("btn-arr-play-all").addEventListener("click", () => playArrangementTracks(null));
+      document.getElementById("chk-export-fade").addEventListener("change", e => { state.exportFade = Boolean(e.target.checked); });
+      document.getElementById("btn-wav-export").addEventListener("click", exportCurrentSliceWav);
+
       document.getElementById("rng-reverb").addEventListener("input", e => { state.fx.reverb = parseFloat(e.target.value); updateFxLabels(); });
       document.getElementById("rng-reverb-decay").addEventListener("input", e => { state.fx.reverbDecaySec = parseFloat(e.target.value); updateFxLabels(); });
       document.getElementById("rng-echo").addEventListener("input", e => { state.fx.echoSec = parseFloat(e.target.value); updateFxLabels(); });
+      document.getElementById("rng-fade-sec").addEventListener("input", e => setFadeSeconds(parseFloat(e.target.value)));
+      document.getElementById("inp-fade-sec").addEventListener("change", e => setFadeSeconds(parseFloat(String(e.target.value).replace(",", "."))));
       document.getElementById("rng-tempo").addEventListener("input", e => { state.fx.tempo = parseFloat(e.target.value); updateFxLabels(); });
       document.getElementById("rng-gain").addEventListener("input", e => { state.fx.gainDb = parseFloat(e.target.value); updateFxLabels(); });
-      document.getElementById("btn-reset-fx").addEventListener("click", () => { state.fx = { reverb: 0, reverbDecaySec: 1.6, echoSec: 0, tempo: 1.0, gainDb: 0 }; syncFxControls(); });
-    }
-
-    function bindControls() {
-      bindCloudControls(); bindWaveformControls(); bindFxControls();
-      document.getElementById("sel-template").addEventListener("change", e => selectSlice(parseInt(e.target.value, 10)));
-      const mixHead = document.getElementById("m-mix-head");
-      document.getElementById("m-mix-actions").addEventListener("click", e => e.stopPropagation());
-      mixHead.addEventListener("click", () => setMatrixCollapsed(!state.mixMatrixCollapsed));
-      document.getElementById("btn-m-identity").addEventListener("click", setMatrixIdentityFixedSize);
-      document.getElementById("btn-m-clear").addEventListener("click", () => { state.mixMatrixCustom = false; state.mixMatrixGrid = state.serverMixMatrix ? normalizeMatrixFromApi(state.serverMixMatrix) : null; renderMixMatrixTable(); });
-      document.getElementById("btn-walk-add-current").addEventListener("click", () => { state.walkSteps.push({ durationSec: 2.0, latent: toLatentPayloadVector(state.latentValues) }); renderWalkSteps(); });
-      document.getElementById("btn-walk-add-random").addEventListener("click", () => { const dims = getLatentDims(); state.walkSteps.push({ durationSec: 2.0, latent: Array.from({ length: dims }, (_, d) => { const b = getFaderBound(d); return b.min + Math.random() * (b.max - b.min); }) }); renderWalkSteps(); });
-      document.getElementById("btn-walk-clear").addEventListener("click", () => { state.walkSteps = []; renderWalkSteps(); });
-      document.getElementById("btn-reset-faders").addEventListener("click", () => { const base = state.data?.h_vecs?.[state.activeSlice] || []; refreshFaderBounds(); state.latentValues = Array.from({ length: getLatentDims() }, (_, d) => clampToFaderBound(base[d] ?? 0, d)); buildFaders(); state.dirtyCloud = true; });
-      document.getElementById("btn-random").addEventListener("click", () => { refreshFaderBounds(); state.latentValues = Array.from({ length: getLatentDims() }, (_, d) => { const b = getFaderBound(d); return b.min + Math.random() * (b.max - b.min); }); buildFaders(); state.dirtyCloud = true; });
-      document.getElementById("btn-zero").addEventListener("click", () => { state.latentValues = Array.from({ length: getLatentDims() }, (_, d) => clampToFaderBound(0, d)); buildFaders(); state.dirtyCloud = true; });
-      document.getElementById("btn-save-json").addEventListener("click", savePointJson);
-      const fileInp = document.getElementById("inp-json-file");
-      document.getElementById("btn-load-json").addEventListener("click", () => { fileInp.value = ""; fileInp.click(); });
-      fileInp.addEventListener("change", async e => { if (e.target.files?.[0]) await loadPointJsonFile(e.target.files[0]); });
-      document.getElementById("btn-wav-export").addEventListener("click", exportCurrentSliceWav);
-      document.getElementById("btn-add-arr-track").addEventListener("click", () => { const id = state.nextArrTrackId++; state.arrangementTracks.push({ id, name: `Spur ${id}`, active: true, gain: 1.0, clips: [] }); renderArrangement(); });
-      document.getElementById("btn-arr-play-all").addEventListener("click", () => playArrangementTracks(null));
-      document.getElementById("btn-generate").addEventListener("click", async () => {
-        const btn = document.getElementById("btn-generate"), st = document.getElementById("gen-status"); btn.disabled = true; st.className = "status"; st.textContent = "Generiere...";
-        try {
-          const tpl = parseInt(document.getElementById("sel-template").value, 10), mix = getMixMatrixPayload();
-          const res = await fetch("/generate", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ template_slice: Number.isFinite(tpl) ? tpl : state.activeSlice, duration_sec: clampDurationInput(true), chunk_samples: Math.max(256, Math.min(65536, parseInt(document.getElementById("inp-chunk-samples").value, 10) || 16384)), xfade_samples: Math.max(0, Math.min(4096, parseInt(document.getElementById("inp-xfade-samples").value, 10) || 0)), latent: toLatentPayloadVector(state.latentValues), ...(state.walkSteps.length ? { chunk_walk: state.walkSteps.map(s => ({ duration_sec: Math.max(0.1, Number(s.durationSec) || 1.0), latent: toLatentPayloadVector(s.latent) })) } : {}), ...(Array.isArray(mix) ? { m_mix: mix } : {}) }) });
-          if (!res.ok) throw new Error(`HTTP ${res.status}: ${await res.text()}`);
-          const wavBuf = await res.arrayBuffer(), sr = parseWavSampleRate(wavBuf) || getServerSampleRate(), dec = decodeWavPcm16Mono(wavBuf);
-          if (!dec) throw new Error("WAV konnte nicht dekodiert werden");
-          state.serverSampleRate = sr; state.sliceSamples = dec.samples; state.sliceSampleRate = sr; state.spectrogramData = null; state.playOffsetSec = 0;
-          const newIdx = state.data.h_vecs.length; state.data.h_vecs.push(toLatentPayloadVector(state.latentValues));
-          if (Array.isArray(state.data.slice_lengths)) state.data.slice_lengths.push(dec.samples.length);
-          state.generatedSlices.add(newIdx); state.lastGeneratedSlice = newIdx; state.localGeneratedSlices.set(newIdx, { samples: dec.samples, sampleRate: sr });
-          state.slicePitchSnapshot.set(newIdx, clonePitchTracksSnapshot()); state.activeSlice = newIdx; state.sliceLabel = `NEW #${newIdx}`;
-          renderSlicePills(); renderTemplateSelect(); renderFaderLegend(); renderArrangement(); buildFaders();
-          document.getElementById("m-slices").textContent = String(state.data.h_vecs.length);
-          st.className = "status ok"; st.textContent = `NEW #${newIdx} (${dec.samples.length} Samples @ ${sr} Hz)`;
-          state.dirtyWave = true; state.dirtyCloud = true; state.dirtySliceWave = true; state.dirtySpec = true;
-          await startSliceLoop(0);
-        } catch (err) { st.className = "status err"; st.textContent = `Fehler: ${err.message}`; } finally { btn.disabled = false; }
-      });
-    }
-
-    function startRenderLoop() {
-      const tick = nowMs => {
-        if (state.autoRot) { state.camYaw += 0.008; state.dirtyCloud = true; }
-        if (state.songPlaying) state.dirtyWave = true;
-        if (state.playSliceLoop) { state.dirtySliceWave = true; state.dirtySpec = true; }
-        if (state.dirtyWave) { drawWaveform(); state.dirtyWave = false; }
-        if (state.dirtyCloud) { drawCloud3D(nowMs); state.dirtyCloud = false; }
-        if (state.dirtySliceWave) { drawSliceWaveform(); state.dirtySliceWave = false; }
-        if (state.dirtySpec) { drawSpectrogram(); state.dirtySpec = false; }
-        requestAnimationFrame(tick);
-      };
-      requestAnimationFrame(tick);
+      document.getElementById("btn-reset-fx").addEventListener("click", () => { state.fx = { reverb: 0, reverbDecaySec: 1.6, echoSec: 0, fadeSec: DEFAULT_FADE_SEC, tempo: 1.0, gainDb: 0 }; syncFxControls(); });
     }
 
     async function init() {
-      bindControls(); setMatrixCollapsed(true); renderWalkSteps(); renderMixMatrixTable(); updateFxLabels(); updateTransportButtons(); renderPitchTracks(); renderArrangement(); startRenderLoop();
-      const st = document.getElementById("gen-status");
+      wireEvents(); syncFxControls(); renderWalkSteps();
+      const chkFade = document.getElementById("chk-export-fade");
+      if (chkFade) chkFade.checked = Boolean(state.exportFade);
       try {
-        const [latentRes, trainRes, slicesRes] = await Promise.all([fetch("/latent", { cache: "no-store" }), fetch("/train", { cache: "no-store" }).catch(() => null), fetch("/slices", { cache: "no-store" }).catch(() => null)]);
-        if (!latentRes.ok) throw new Error(`/latent HTTP ${latentRes.status}`);
-        const latentJson = await latentRes.json(), trainJson = trainRes?.ok ? await trainRes.json() : null, slicesJson = slicesRes?.ok ? await slicesRes.json() : null;
-        if (Array.isArray(latentJson.m_mix)) { const grid = normalizeMatrixFromApi(latentJson.m_mix); state.mixMatrixGrid = grid; state.mixMatrixCustom = false; state.serverMixMatrix = grid ? grid.flat() : null; renderMixMatrixTable(); }
-        if (Number.isFinite(trainJson?.sample_rate) && trainJson.sample_rate > 0) state.serverSampleRate = Number(trainJson.sample_rate);
-        const slicesArr = Array.isArray(latentJson.slices) ? latentJson.slices : [];
-        const dims = Number(latentJson.latent_dim) || Number(trainJson?.latent_dim) || slicesArr[0]?.latent?.length || DEFAULT_LATENT_DIM;
-        state.latentDims = dims;
-        const hVecs = slicesArr.map(s => Array.isArray(s.latent) ? s.latent.map(v => Number(v) || 0) : []);
-        const sliceDim = Number(trainJson?.slice_dim) || (DEFAULT_SERVER_SAMPLE_RATE * 3);
-        const sliceLengths = slicesArr.map(() => sliceDim);
-        let starts = null, startsSec = null;
-        if (slicesJson && typeof slicesJson === "object" && !Array.isArray(slicesJson)) {
-          const keys = Object.keys(slicesJson).sort();
-          startsSec = keys.map(k => Array.isArray(slicesJson[k]) ? Number(slicesJson[k][0]) || 0 : 0);
-          starts = startsSec.map(sec => Math.round(sec * state.serverSampleRate));
-        }
-        state.data = { h_vecs: hVecs, slice_lengths: sliceLengths, sample_rate: state.serverSampleRate, latent_dim: dims };
-        state.sliceMeta = { sample_rate: state.serverSampleRate, lengths: sliceLengths, starts, starts_sec: startsSec };
-        state.baseSliceCount = hVecs.length; state.baseMaxSamples = sliceLengths.length ? Math.max(...sliceLengths) : null;
-        refreshFaderBounds();
-        document.getElementById("m-slices").textContent = String(hVecs.length); document.getElementById("m-dims").textContent = String(dims); document.getElementById("m-sr").textContent = `${state.serverSampleRate} Hz`;
-        renderSlicePills(); renderTemplateSelect(); renderFaderLegend(); renderArrangement();
-        if (hVecs.length) selectSlice(0); else { state.latentValues = new Array(dims).fill(0); buildFaders(); }
-        await loadSongWaveform();
-        if (hVecs.length) { const e0 = await ensureSliceCached(0); state.sliceSamples = e0.samples; state.sliceSampleRate = e0.sampleRate; state.sliceLabel = "Slice 0"; state.spectrogramData = null; state.dirtySliceWave = true; state.dirtySpec = true; }
-        st.className = "status ok"; st.textContent = "Bereit.";
-      } catch (err) { st.className = "status err"; st.textContent = `Init-Fehler: ${err.message}`; }
+        const [latRes, slRes] = await Promise.all([fetch("/latent", { cache: "no-store" }), fetch("/slices", { cache: "no-store" }).catch(() => null)]);
+        const latJson = await latRes.json(), slJson = slRes && slRes.ok ? await slRes.json() : null;
+        const slices = Array.isArray(latJson.slices) ? latJson.slices : [], hVecs = slices.map(s => s.latent || s.latent_mixed || []);
+        const dims = Number(latJson.latent_dim) || hVecs[0]?.length || DEFAULT_LATENT_DIM;
+        const sr = Number(slJson?.sample_rate) || DEFAULT_SERVER_SAMPLE_RATE;
+        const entries = slJson && typeof slJson === "object" ? Object.entries(slJson).filter(([k, v]) => Array.isArray(v) && v.length >= 2).sort((a, b) => a[0].localeCompare(b[0])) : [];
+        const lengths = entries.length ? entries.map(([, v]) => Math.max(1, Math.round((Number(v[1]) - Number(v[0])) * sr))) : hVecs.map(() => sr * 3);
+        const starts = entries.length ? entries.map(([, v]) => Math.max(0, Math.round(Number(v[0]) * sr))) : null;
+        state.sliceMeta = { sample_rate: sr, lengths, starts }; state.baseSliceCount = hVecs.length; state.baseMaxSamples = lengths.length ? Math.max(...lengths) : null;
+        state.data = { latent_dim: dims, sample_rate: sr, h_vecs: hVecs, slice_lengths: lengths }; state.latentDims = dims;
+        if (latJson.m_mix) { state.serverMixMatrix = latJson.m_mix; state.mixMatrixGrid = normalizeMatrixFromApi(latJson.m_mix); renderMixMatrixTable(); }
+        document.getElementById("m-slices").textContent = String(hVecs.length); document.getElementById("m-dims").textContent = String(dims); document.getElementById("m-sr").textContent = String(sr);
+        selectSlice(0);
+      } catch (err) { document.getElementById("gen-status").className = "status err"; document.getElementById("gen-status").textContent = `Init failed: ${err.message}`; }
+      await loadSongWaveform();
+      const tick = () => {
+        if (state.autoRot) { state.camYaw += 0.008; state.dirtyCloud = true; }
+        if (state.dirtyWave || state.songPlaying) { drawWaveform(); state.dirtyWave = false; }
+        if (state.dirtyCloud) { drawCloud(); state.dirtyCloud = false; }
+        if (state.dirtySliceWave || state.activeSource) { drawSliceWave(); state.dirtySliceWave = false; }
+        if (state.dirtySpec || state.activeSource) { drawSpectrogram(); state.dirtySpec = false; }
+        requestAnimationFrame(tick);
+      };
+      requestAnimationFrame(tick);
     }
 
     init();
