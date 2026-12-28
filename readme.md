@@ -6,18 +6,18 @@ It is written in pure Rust (no ext libs) and comes with a mobile-first HTML page
 
 ## How does it work?
 
-The net takes audio slices of arbitrary length and puts them in a very small latent space. From there, these compressed points of audio you see in the 3D plot, their simpler form will be used to reconstruct the original. Because the latent space is so tiny and compressed (usually only about 1% of the original waveform) the net is forced to learn general patterns in the slices' waveform. Since many points overlap in latent,  the net is able to generate new audio from these overlaps, which it has not seen in the training data before (generative model).
+The net, an AutoEncoder with dynamic Channel Mixing (similar to Attention) takes audio slices of arbitrary length and puts them in a very small latent space. From there, these compressed points of audio you see in the 3D plot, their simpler form will be used to reconstruct the original. Because the latent space is so tiny and compressed (usually only about 1% of the original waveform) the net is forced to learn general patterns in the slices' waveform. Since many points overlap in latent,  the net is able to generate new audio from these overlaps, which it has not seen in the training data before (generative model).
 
 The fun thing here is, although the net is capable of learning many songs, cool results can be generated with only 1 song as training data:
 
 - [Bones - DellGriffith](./audio/dellgriffith.wav) 
 - [Chrissy Jeey - Als du gingst](./audio/alsdugingst.wav)
 
-The results are somewhat dreamy, collage like, and they differ from the original, because all learned slices influenced each other, you can here these morphs and blends. You turn your favorite songs into meditative loops with the highlights. Another use case is beat production, if you want to give your audio stems some morphy tunes. 
+The results are somewhat dreamy, collage like, and they differ from the original, because all learned slices influenced each other, you can hear it in rhythmic morphs and blends. This way, you turn your favorite songs into meditative loops with the highlights. Another use case is beat production, if you want to give your audio stems some morphy tunes. 
 
 ## Run it 
 
-Being a small net with only three layers, the parameters are determined by the slice length.
+Being a small net with only four layers, the parameters are determined by the slice length.
 
 The longer your audio is, the longer the compute. On a Smartphone, you can train some 7s slices in an hour.
 
