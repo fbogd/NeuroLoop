@@ -499,6 +499,8 @@
     #cloud-canvas {
       cursor: grab;
       touch-action: none;
+      user-select: none;
+      -webkit-user-select: none;
     }
 
     #cloud-canvas.point-mode {
@@ -1009,6 +1011,7 @@
             <select id="sel-morph-curve" title="Interpolation curve for latent walk">
               <option value="linear" selected>linear</option>
               <option value="smoothstep">smoothstep</option>
+              <option value="bezier">bezier</option>
             </select>
           </label>
           <button id="btn-reset-faders">Reset</button>
@@ -1237,6 +1240,10 @@
       activeSlice: 0,
       latentDims: DEFAULT_LATENT_DIM,
       latentValues: [],
+      customLatentPoint: null,
+      latentBasis: null,
+      dragLatentStart: null,
+      dragAnchorStart: null,
       faderBounds: [],
       interactionMode: "camera",
       draggingPoint: false,
@@ -1329,6 +1336,162 @@
       const n = Number.isFinite(v) ? v : 0;
       const { min, max } = getFaderBound(dim);
       return Math.max(min, Math.min(max, n));
+    }
+
+    function buildLatentBasisFromSlices() {
+      const hVecs = state.data?.h_vecs || [];
+      const baseCount = state.baseSliceCount > 0 ? Math.min(hVecs.length, state.baseSliceCount) : hVecs.length;
+      const dims = getLatentDims();
+
+      const fallbackAxis = (k) => {
+        const v = new Float64Array(dims);
+        let normSq = 0;
+        for (let d = 0; d < dims; d++) {
+          const val = Math.cos((d + 1) * (k + 1) * 0.7) / Math.sqrt(dims);
+          v[d] = val;
+          normSq += val * val;
+        }
+        const norm = Math.sqrt(normSq) || 1;
+        for (let d = 0; d < dims; d++) v[d] /= norm;
+        return v;
+      };
+
+      if (baseCount < 2 || dims === 0) {
+        state.latentBasis = {
+          mean: new Float64Array(dims),
+          axes: [0, 1, 2].map(fallbackAxis),
+          scales: [1, 1, 1],
+        };
+        return state.latentBasis;
+      }
+
+      const rows = [];
+      for (let i = 0; i < baseCount; i++) {
+        const src = hVecs[i] || [];
+        rows.push(Array.from({ length: dims }, (_, d) => (Number.isFinite(src[d]) ? src[d] : 0)));
+      }
+
+      const mean = new Float64Array(dims);
+      for (const r of rows) for (let d = 0; d < dims; d++) mean[d] += r[d];
+      for (let d = 0; d < dims; d++) mean[d] /= rows.length;
+
+      const centered = rows.map(r => r.map((v, d) => v - mean[d]));
+
+      // Kovarianz-Matrix (D x D)
+      const cov = Array.from({ length: dims }, () => new Float64Array(dims));
+      for (const row of centered) {
+        for (let i = 0; i < dims; i++) {
+          const ri = row[i];
+          for (let j = i; j < dims; j++) {
+            cov[i][j] += ri * row[j];
+          }
+        }
+      }
+      const invN = 1 / Math.max(1, rows.length - 1);
+      for (let i = 0; i < dims; i++) {
+        for (let j = i; j < dims; j++) {
+          cov[i][j] *= invN;
+          cov[j][i] = cov[i][j];
+        }
+      }
+
+      const matVec = (M, v) => {
+        const out = new Float64Array(dims);
+        for (let i = 0; i < dims; i++) {
+          let sum = 0;
+          const row = M[i];
+          for (let j = 0; j < dims; j++) sum += row[j] * v[j];
+          out[i] = sum;
+        }
+        return out;
+      };
+
+      const dot = (a, b) => {
+        let s = 0;
+        for (let i = 0; i < dims; i++) s += a[i] * b[i];
+        return s;
+      };
+
+      const norm = (v) => Math.sqrt(dot(v, v));
+
+      const axes = [];
+      const scales = [];
+      const workCov = cov.map(r => Float64Array.from(r));
+
+      for (let k = 0; k < 3; k++) {
+        let v = fallbackAxis(k);
+        let lambda = 0;
+        for (let iter = 0; iter < 36; iter++) {
+          const w = matVec(workCov, v);
+          for (const prev of axes) {
+            const proj = dot(w, prev);
+            for (let d = 0; d < dims; d++) w[d] -= proj * prev[d];
+          }
+          const n = norm(w);
+          if (n < 1e-9) {
+            v = fallbackAxis(k + iter + 1);
+            lambda = 0;
+            break;
+          }
+          for (let d = 0; d < dims; d++) v[d] = w[d] / n;
+          lambda = n;
+        }
+        if (lambda < 1e-6) {
+          v = fallbackAxis(k);
+          for (const prev of axes) {
+            const proj = dot(v, prev);
+            for (let d = 0; d < dims; d++) v[d] -= proj * prev[d];
+          }
+          const n = norm(v) || 1;
+          for (let d = 0; d < dims; d++) v[d] /= n;
+          scales.push(1.0);
+        } else {
+          scales.push(Math.sqrt(lambda));
+        }
+        axes.push(v);
+
+        // Deflation
+        for (let i = 0; i < dims; i++) {
+          for (let j = 0; j < dims; j++) {
+            workCov[i][j] -= lambda * v[i] * v[j];
+          }
+        }
+      }
+
+      state.latentBasis = { mean, axes, scales };
+      return state.latentBasis;
+    }
+
+    function projectLatentTo3DCoord(latentVec) {
+      const basis = state.latentBasis || buildLatentBasisFromSlices();
+      const dims = getLatentDims();
+      const out = [0, 0, 0];
+      for (let k = 0; k < 3; k++) {
+        const ax = basis.axes[k];
+        const sc = basis.scales[k] || 1;
+        let s = 0;
+        for (let d = 0; d < dims; d++) {
+          const v = Number.isFinite(latentVec[d]) ? latentVec[d] : 0;
+          s += (v - basis.mean[d]) * ax[d];
+        }
+        out[k] = s / sc;
+      }
+      return out;
+    }
+
+    function apply3DDeltaToLatent(startLatent, startAnchor, nextAnchor) {
+      const basis = state.latentBasis || buildLatentBasisFromSlices();
+      const dims = getLatentDims();
+      const out = Array.from({ length: dims }, (_, d) => clampToFaderBound(startLatent[d] ?? 0, d));
+
+      for (let k = 0; k < 3; k++) {
+        const delta3 = (nextAnchor[k] - startAnchor[k]) * (basis.scales[k] || 1);
+        const ax = basis.axes[k];
+        for (let d = 0; d < dims; d++) {
+          out[d] += delta3 * ax[d];
+        }
+      }
+      return out.map((v, d) => clampToFaderBound(v, d));
     }
 
     function setMatrixCollapsed(collapsed) {
@@ -1649,9 +1812,11 @@
       const dims = getLatentDims();
       state.latentDims = dims;
       refreshFaderBounds();
+      buildLatentBasisFromSlices();
       state.latentValues = Array.from({ length: dims }, (_, d) => clampToFaderBound(hVecs[idx]?.[d] ?? 0, d));
-      const cloud = projectLatent3dCloudForSlice(hVecs[idx]);
-      state.sphereAnchor = clampAnchorToCloudBounds(cloud[0] || [0, 0, 0]);
+      const coord = projectLatentTo3DCoord(state.latentValues);
+      state.sphereAnchor = clampAnchorToCloudBounds(coord);
+      state.customLatentPoint = null;
       const selTpl = document.getElementById("sel-template");
       if (selTpl) selTpl.value = String(idx);
       if (state.localGeneratedSlices.has(idx)) {
@@ -2183,10 +2348,15 @@
     function parseDurationSec() { const v = parseFloat(String(document.getElementById("inp-sec")?.value ?? "").replace(",", ".")); return Number.isFinite(v) ? Math.max(0.25, Math.min(30.0, v)) : 7.0; }
     function clampDurationInput(commitEmpty = false) { const inp = document.getElementById("inp-sec"); if (!inp) return 7.0; const v = parseFloat(String(inp.value ?? "").replace(",", ".")); if (!Number.isFinite(v)) { if (commitEmpty) inp.value = "7.0"; return 7.0; } const c = Math.max(0.25, Math.min(30.0, v)); if (c !== v) inp.value = String(c); return c; }
     function parseWalkSlices() { const inp = document.getElementById("inp-walk-slices"); const v = parseInt(String(inp?.value ?? "1"), 10); const c = Number.isFinite(v) ? Math.max(1, Math.min(64, v)) : 1; if (inp) inp.value = String(c); return c; }
+    function normalizeMorphCurveValue(raw) {
+      const v = String(raw ?? "linear").toLowerCase();
+      if (v === "smoothstep") return "smoothstep";
+      if (v === "bezier" || v === "arc" || v === "curve") return "bezier";
+      return "linear";
+    }
     function parseMorphCurve() {
       const sel = document.getElementById("sel-morph-curve");
-      const val = String(sel?.value ?? state.morphCurve ?? "linear").toLowerCase();
-      const curve = val === "smoothstep" ? "smoothstep" : "linear";
+      const curve = normalizeMorphCurveValue(sel?.value ?? state.morphCurve ?? "linear");
       state.morphCurve = curve;
       if (sel) sel.value = curve;
       return curve;
@@ -2215,6 +2385,7 @@
 
     function computeCloudBounds() {
       const hVecs = state.data?.h_vecs || [];
+      const baseCount = state.baseSliceCount > 0 ? Math.min(hVecs.length, state.baseSliceCount) : hVecs.length;
       let maxAbs = 0;
       const inc = p => {
         if (!p || p.length < 3) return;
@@ -2225,13 +2396,9 @@
           }
         }
       };
-      for (let i = 0; i < hVecs.length; i++) {
+      for (let i = 0; i < baseCount; i++) {
         for (const p of projectLatent3dCloudForSlice(hVecs[i])) inc(p);
       }
-      if (state.latentValues?.length) {
-        for (const p of projectLatent3dCloudForSlice(state.latentValues)) inc(p);
-      }
-      inc(state.sphereAnchor);
       const half = Math.max(0.25, maxAbs * 1.05);
       return {
         min: [-half, -half, -half],
@@ -2242,28 +2409,54 @@
 
     function clampAnchorToCloudBounds(a) {
       const b = computeCloudBounds();
-      return [0, 1, 2].map(i => Math.max(b.min[i], Math.min(b.max[i], Number.isFinite(a[i]) ? a[i] : 0)));
+      const cap = b.maxAbs * 1.25;
+      return [0, 1, 2].map(i => Math.max(-cap, Math.min(cap, Number.isFinite(a[i]) ? a[i] : 0)));
     }
 
-    function anchorToLatentVector(ax, ay, az) {
-      const dims = getLatentDims(), sx = clampLatent(ax), sy = clampLatent(ay), sz = clampLatent(az);
-      return Array.from({ length: dims }, (_, i) => {
-        const phase = (i / dims) * Math.PI * 2;
-        return clampToFaderBound(sx * (0.7 + 0.3 * Math.cos(phase)) + sy * (0.7 + 0.3 * Math.sin(phase * 2)) + sz * (0.7 + 0.3 * Math.cos(phase * 3 + 0.7)), i);
-      });
+    function getCanvasPointFromPointerEvent(canvas, e) {
+      const rect = canvas.getBoundingClientRect();
+      const safeW = Math.max(1, rect.width);
+      const safeH = Math.max(1, rect.height);
+      return {
+        x: (e.clientX - rect.left) * (canvas.width / safeW),
+        y: (e.clientY - rect.top) * (canvas.height / safeH),
+      };
+    }
+
+    function ensureProjectionForCloud() {
+      if (state.lastProjection) return state.lastProjection;
+      const canvas = document.getElementById("cloud-canvas");
+      if (!canvas) return null;
+      const w = canvas.width, h = canvas.height;
+      const half = computeCloudBounds().maxAbs;
+      const scale = Math.min(w, h) * 0.34 * state.camZoom / Math.max(0.25, half);
+      const cx = w * 0.5 + state.camPanX;
+      const cyScreen = h * 0.5 + state.camPanY;
+      const cy = Math.cos(state.camYaw), sy = Math.sin(state.camYaw);
+      const cp = Math.cos(state.camPitch), sp = Math.sin(state.camPitch);
+      state.lastProjection = { scale, cx, cyScreen, cy, sy, cp, sp };
+      return state.lastProjection;
     }
 
     function placeLatentAtCanvasPoint(sxCanvas, syCanvas) {
-      const proj = state.lastProjection; if (!proj) return;
+      const proj = ensureProjectionForCloud();
+      if (!proj) return;
       const { scale, cx, cyScreen, cy, sy, cp, sp } = proj;
-      const cur = clampAnchorToCloudBounds(state.sphereAnchor);
+      const cur = clampAnchorToCloudBounds(state.customLatentPoint ?? state.sphereAnchor);
+      const startAnchor = state.dragAnchorStart ?? cur;
+      const startLatent = state.dragLatentStart ?? state.latentValues;
+
       const x0c = cur[0] * cy - cur[2] * sy, z0c = cur[0] * sy + cur[2] * cy, z1c = cur[1] * sp + z0c * cp;
       const denom = Math.max(1e-3, scale);
       const xCam = (sxCanvas - cx) / denom, yCam = -(syCanvas - cyScreen) / denom;
       const y1 = yCam * cp + z1c * sp, z0 = -yCam * sp + z1c * cp;
       const next = clampAnchorToCloudBounds([xCam * cy + z0 * sy, y1, -xCam * sy + z0 * cy]);
-      state.sphereAnchor = next; state.latentValues = anchorToLatentVector(next[0], next[1], next[2]);
-      syncFaderInputsFromState(); state.dirtyCloud = true;
+
+      state.customLatentPoint = next;
+      state.sphereAnchor = next;
+      state.latentValues = apply3DDeltaToLatent(startLatent, startAnchor, next);
+      syncFaderInputsFromState();
+      state.dirtyCloud = true;
     }
 
     function savePointJson() {
@@ -2278,6 +2471,7 @@
         fx: { ...state.fx },
         arrangement_tracks: state.arrangementTracks.map(t => ({ id: t.id, name: t.name, active: t.active, gain: t.gain, clips: t.clips.map(c => ({ id: c.id, slot: c.slot ?? 0, sliceIndex: c.sliceIndex })) })),
         latent_dims: getLatentDims(), sphere_anchor: clampAnchorToCloudBounds(state.sphereAnchor).map(v => Number(v.toFixed(4))),
+        custom_latent_point: state.customLatentPoint ? clampAnchorToCloudBounds(state.customLatentPoint).map(v => Number(v.toFixed(4))) : null,
         latent_coords: toLatentPayloadVector(state.latentValues).map(v => Number(v.toFixed(4))),
       };
       const blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" }), url = URL.createObjectURL(blob);
@@ -2292,6 +2486,9 @@
       try {
         const p = JSON.parse(await file.text()), dims = getLatentDims();
         if (Array.isArray(p.sphere_anchor) && p.sphere_anchor.length >= 3) state.sphereAnchor = clampAnchorToCloudBounds(p.sphere_anchor);
+        state.customLatentPoint = Array.isArray(p.custom_latent_point) && p.custom_latent_point.length >= 3
+          ? clampAnchorToCloudBounds(p.custom_latent_point)
+          : null;
         if (Array.isArray(p.m_mix_grid)) { state.mixMatrixGrid = normalizeMatrixFromApi(p.m_mix_grid); state.mixMatrixCustom = Boolean(p.m_mix_custom); renderMixMatrixTable(); }
         if (Array.isArray(p.latent_coords) && p.latent_coords.length) state.latentValues = Array.from({ length: dims }, (_, i) => clampToFaderBound(p.latent_coords[i] ?? 0, i));
         if (Array.isArray(p.chunk_walk)) {
@@ -2311,7 +2508,7 @@
           renderWalkSteps();
         }
         if (typeof p.morph_curve === "string") {
-          const c = p.morph_curve.toLowerCase() === "smoothstep" ? "smoothstep" : "linear";
+          const c = normalizeMorphCurveValue(p.morph_curve);
           state.morphCurve = c;
           const sel = document.getElementById("sel-morph-curve");
           if (sel) sel.value = c;
@@ -2451,8 +2648,11 @@
         const col = SOLAR_PALETTE[s % SOLAR_PALETTE.length], cloud = projectLatent3dCloudForSlice(hVecs[s]);
         for (let g = 0; g < cloud.length; g++) { const pr = project3d(cloud[g], state.camYaw, state.camPitch, scale, cx, cyScreen); pts.push({ x: pr.x, y: pr.y, z: pr.z, world: cloud[g], r: g === 0 ? 7 : 4.2, color: rgbStr(col, g === 0 ? 0.96 : 0.72), active: s === state.activeSlice, sliceIdx: s, rgb: col }); }
       }
-      const curCloud = projectLatent3dCloudForSlice(state.latentValues);
-      for (let g = 0; g < curCloud.length; g++) { const pr = project3d(curCloud[g], state.camYaw, state.camPitch, scale, cx, cyScreen); pts.push({ x: pr.x, y: pr.y, z: pr.z, world: curCloud[g], r: g === 0 ? 8.5 : 4.5, color: "#ffffff", active: true, ring: true, sliceIdx: -1, rgb: [24, 242, 255] }); }
+      if (state.customLatentPoint) {
+        const clampedCustom = clampAnchorToCloudBounds(state.customLatentPoint);
+        const pr = project3d(clampedCustom, state.camYaw, state.camPitch, scale, cx, cyScreen);
+        pts.push({ x: pr.x, y: pr.y, z: pr.z, world: clampedCustom, r: 9.5, color: "#ffb84d", active: true, ring: true, label: "NEW", sliceIdx: -1, rgb: [255, 184, 77] });
+      }
 
       const maxWorldDist = Math.max(1e-3, half * 2.2);
       const pairMeta = new Map();
@@ -2529,7 +2729,16 @@
         } else {
           const { p } = item;
           ctx.fillStyle = p.color; ctx.beginPath(); ctx.arc(p.x, p.y, p.r, 0, Math.PI * 2); ctx.fill();
-          if (p.ring) { ctx.strokeStyle = "#ff2ea6"; ctx.lineWidth = 2; ctx.stroke(); }
+          if (p.ring) {
+            ctx.strokeStyle = "#ff2ea6";
+            ctx.lineWidth = 2.5;
+            ctx.stroke();
+            if (p.label) {
+              ctx.fillStyle = "#ffffff";
+              ctx.font = "bold 11px ui-monospace, monospace";
+              ctx.fillText(p.label, p.x + 12, p.y - 6);
+            }
+          }
         }
       }
       document.getElementById("cam-info").textContent = `yaw ${state.camYaw.toFixed(2)} · pitch ${state.camPitch.toFixed(2)} · zoom ${state.camZoom.toFixed(2)}x`;
@@ -2628,10 +2837,15 @@
 
     function setInteractionMode(mode) {
       state.interactionMode = mode; const c = document.getElementById("cloud-canvas");
+      state.draggingPoint = false;
+      state.pointPointerId = null;
+      state.dragLatentStart = null;
+      state.dragAnchorStart = null;
+      c.classList.remove("dragging");
       document.getElementById("btn-mode-camera").classList.toggle("mode-active", mode === "camera");
       document.getElementById("btn-mode-point").classList.toggle("mode-active", mode === "point");
       c.classList.toggle("point-mode", mode === "point");
-      document.getElementById("mode-hint").textContent = mode === "point" ? "Point: tap/drag to move latent" : "Camera: 1-finger = Rotate · 2-finger = Pan & Pinch Zoom";
+      document.getElementById("mode-hint").textContent = mode === "point" ? "Point: tap/drag with thumb to place/move NEW point (PCA basis)" : "Camera: 1-finger = Rotate · 2-finger = Pan & Pinch Zoom";
     }
 
     function wireEvents() {
@@ -2670,26 +2884,91 @@
       document.getElementById("btn-mode-point").addEventListener("click", () => setInteractionMode("point"));
       document.getElementById("btn-zoom-in").addEventListener("click", () => { state.camZoom = Math.min(5, state.camZoom * 1.25); state.dirtyCloud = true; });
       document.getElementById("btn-zoom-out").addEventListener("click", () => { state.camZoom = Math.max(0.35, state.camZoom / 1.25); state.dirtyCloud = true; });
-      document.getElementById("btn-reset-view").addEventListener("click", () => { state.camYaw = 0.62; state.camPitch = 0.42; state.camZoom = 1.0; state.camPanX = 0; state.camPanY = 0; state.dirtyCloud = true; });
+      document.getElementById("btn-reset-view").addEventListener("click", () => {
+        state.camYaw = 0.62;
+        state.camPitch = 0.42;
+        state.camZoom = 1.0;
+        state.camPanX = 0;
+        state.camPanY = 0;
+        state.lastProjection = null;
+        state.dirtyCloud = true;
+      });
       document.getElementById("chk-auto-rot").addEventListener("change", e => { state.autoRot = e.target.checked; });
 
       const cloudCanvas = document.getElementById("cloud-canvas");
       cloudCanvas.addEventListener("pointerdown", e => {
-        cloudCanvas.setPointerCapture(e.pointerId); state.activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
-        if (state.activePointers.size >= 2) { const pts = [...state.activePointers.values()]; state.pinchStartDist = Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y); state.pinchStartZoom = state.camZoom; state.pinchLastMid = { x: (pts[0].x + pts[1].x) * 0.5, y: (pts[0].y + pts[1].y) * 0.5 }; state.draggingPoint = false; return; }
-        if (state.interactionMode === "point") { state.draggingPoint = true; state.pointPointerId = e.pointerId; cloudCanvas.classList.add("dragging"); const rect = cloudCanvas.getBoundingClientRect(); placeLatentAtCanvasPoint((e.clientX - rect.left) * (cloudCanvas.width / rect.width), (e.clientY - rect.top) * (cloudCanvas.height / rect.height)); }
-        else { state.draggingPoint = true; state.pointPointerId = e.pointerId; cloudCanvas.classList.add("dragging"); }
+        if (e.cancelable) e.preventDefault();
+        try { cloudCanvas.setPointerCapture(e.pointerId); } catch (_) {}
+        state.activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+
+        if (state.activePointers.size >= 2) {
+          const pts = [...state.activePointers.values()];
+          state.pinchStartDist = Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y);
+          state.pinchStartZoom = state.camZoom;
+          state.pinchLastMid = { x: (pts[0].x + pts[1].x) * 0.5, y: (pts[0].y + pts[1].y) * 0.5 };
+          state.draggingPoint = false;
+          state.pointPointerId = null;
+          state.dragLatentStart = null;
+          state.dragAnchorStart = null;
+          cloudCanvas.classList.remove("dragging");
+          return;
+        }
+
+        state.draggingPoint = true;
+        state.pointPointerId = e.pointerId;
+        cloudCanvas.classList.add("dragging");
+
+        if (state.interactionMode === "point") {
+          state.dragLatentStart = state.latentValues.slice();
+          state.dragAnchorStart = clampAnchorToCloudBounds(state.customLatentPoint ?? state.sphereAnchor).slice();
+          const pt = getCanvasPointFromPointerEvent(cloudCanvas, e);
+          placeLatentAtCanvasPoint(pt.x, pt.y);
+        }
       });
       cloudCanvas.addEventListener("pointermove", e => {
-        const prev = state.activePointers.get(e.pointerId); if (!prev) return;
+        const prev = state.activePointers.get(e.pointerId);
+        if (!prev && !(state.interactionMode === "point" && state.draggingPoint && state.pointPointerId === e.pointerId)) return;
+        if (e.cancelable) e.preventDefault();
         state.activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
-        if (state.activePointers.size >= 2 && state.pinchStartDist) { const pts = [...state.activePointers.values()], dist = Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y), mid = { x: (pts[0].x + pts[1].x) * 0.5, y: (pts[0].y + pts[1].y) * 0.5 }; state.camZoom = Math.max(0.35, Math.min(5, state.pinchStartZoom * (dist / Math.max(1, state.pinchStartDist)))); if (state.pinchLastMid) { state.camPanX += mid.x - state.pinchLastMid.x; state.camPanY += mid.y - state.pinchLastMid.y; } state.pinchLastMid = mid; state.dirtyCloud = true; return; }
+
+        if (state.activePointers.size >= 2 && state.pinchStartDist) {
+          const pts = [...state.activePointers.values()];
+          const dist = Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y);
+          const mid = { x: (pts[0].x + pts[1].x) * 0.5, y: (pts[0].y + pts[1].y) * 0.5 };
+          state.camZoom = Math.max(0.35, Math.min(5, state.pinchStartZoom * (dist / Math.max(1, state.pinchStartDist))));
+          if (state.pinchLastMid) {
+            state.camPanX += mid.x - state.pinchLastMid.x;
+            state.camPanY += mid.y - state.pinchLastMid.y;
+          }
+          state.pinchLastMid = mid;
+          state.dirtyCloud = true;
+          return;
+        }
+
         if (!state.draggingPoint || state.pointPointerId !== e.pointerId) return;
-        if (state.interactionMode === "point") { const rect = cloudCanvas.getBoundingClientRect(); placeLatentAtCanvasPoint((e.clientX - rect.left) * (cloudCanvas.width / rect.width), (e.clientY - rect.top) * (cloudCanvas.height / rect.height)); }
-        else { state.camYaw += (e.clientX - prev.x) * 0.01; state.camPitch = Math.max(-1.45, Math.min(1.45, state.camPitch + (e.clientY - prev.y) * 0.01)); state.dirtyCloud = true; }
+        if (state.interactionMode === "point") {
+          const pt = getCanvasPointFromPointerEvent(cloudCanvas, e);
+          placeLatentAtCanvasPoint(pt.x, pt.y);
+        } else if (prev) {
+          state.camYaw += (e.clientX - prev.x) * 0.01;
+          state.camPitch = Math.max(-1.45, Math.min(1.45, state.camPitch + (e.clientY - prev.y) * 0.01));
+          state.dirtyCloud = true;
+        }
       });
-      const endCloudPtr = e => { state.activePointers.delete(e.pointerId); if (state.activePointers.size < 2) { state.pinchStartDist = null; state.pinchLastMid = null; } if (state.pointPointerId === e.pointerId) { state.draggingPoint = false; state.pointPointerId = null; cloudCanvas.classList.remove("dragging"); } };
-      cloudCanvas.addEventListener("pointerup", endCloudPtr); cloudCanvas.addEventListener("pointercancel", endCloudPtr);
+      const endCloudPtr = e => {
+        state.activePointers.delete(e.pointerId);
+        if (state.activePointers.size < 2) { state.pinchStartDist = null; state.pinchLastMid = null; }
+        if (state.pointPointerId === e.pointerId) {
+          state.draggingPoint = false;
+          state.pointPointerId = null;
+          state.dragLatentStart = null;
+          state.dragAnchorStart = null;
+          cloudCanvas.classList.remove("dragging");
+        }
+        try { if (cloudCanvas.hasPointerCapture(e.pointerId)) cloudCanvas.releasePointerCapture(e.pointerId); } catch (_) {}
+      };
+      cloudCanvas.addEventListener("pointerup", endCloudPtr);
+      cloudCanvas.addEventListener("pointercancel", endCloudPtr);
 
       document.getElementById("sel-template").addEventListener("change", e => selectSlice(parseInt(e.target.value, 10) || 0));
       document.getElementById("btn-reset-faders").addEventListener("click", () => selectSlice(state.activeSlice));
@@ -2762,6 +3041,7 @@
         const starts = entries.length ? entries.map(([, v]) => Math.max(0, Math.round(Number(v[0]) * sr))) : null;
         state.sliceMeta = { sample_rate: sr, lengths, starts }; state.baseSliceCount = hVecs.length; state.baseMaxSamples = lengths.length ? Math.max(...lengths) : null;
         state.data = { latent_dim: dims, sample_rate: sr, h_vecs: hVecs, slice_lengths: lengths }; state.latentDims = dims;
+        buildLatentBasisFromSlices();
         if (latJson.m_mix) { state.serverMixMatrix = latJson.m_mix; state.mixMatrixGrid = normalizeMatrixFromApi(latJson.m_mix); renderMixMatrixTable(); }
         document.getElementById("m-slices").textContent = String(hVecs.length); document.getElementById("m-dims").textContent = String(dims); document.getElementById("m-sr").textContent = String(sr);
         selectSlice(0);
