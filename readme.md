@@ -8,6 +8,8 @@ It is written in pure Rust (no ext libs) and comes with a mobile-first HTML page
 
 The net, an AutoEncoder with dynamic Channel Mixing (similar to Attention) takes audio slices of arbitrary length and puts them in a very small latent space. From there, these compressed points of audio you see in the 3D plot, their simpler form will be used to reconstruct the original. Because the latent space is so tiny and compressed (usually only about 1% of the original waveform) the net is forced to learn general patterns in the slices' waveform. Since many points overlap in latent,  the net is able to generate new audio from these overlaps, which it has not seen in the training data before (generative model).
 
+![Architecture](architecture.svg)
+
 The fun thing here is, although the net is capable of learning many songs, cool results can be generated with only 1 song as training data:
 
 - [Bones - DellGriffith](./audio/dellgriffith.wav) 
