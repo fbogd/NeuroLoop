@@ -1,0 +1,115 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg id="scene" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 660" font-family="DejaVu Sans, Arial, Helvetica, sans-serif" role="img" aria-label="NeuroLoop DenseAE Architecture" xmlns:xlink="http://www.w3.org/1999/xlink">
+    <defs>
+      <linearGradient id="solarBg" x1="0" y1="0" x2="1" y2="1">
+        <stop offset="0%" stop-color="#002b36"/>
+        <stop offset="100%" stop-color="#073642"/>
+      </linearGradient>
+      <linearGradient id="cyanBox" x1="0" y1="0" x2="0" y2="1">
+        <stop offset="0%" stop-color="#094a57"/>
+        <stop offset="100%" stop-color="#06333d"/>
+      </linearGradient>
+      <linearGradient id="magentaBox" x1="0" y1="0" x2="0" y2="1">
+        <stop offset="0%" stop-color="#5c1b47"/>
+        <stop offset="100%" stop-color="#3d1130"/>
+      </linearGradient>
+      <linearGradient id="panelBox" x1="0" y1="0" x2="0" y2="1">
+        <stop offset="0%" stop-color="#0b3f4c"/>
+        <stop offset="100%" stop-color="#073642"/>
+      </linearGradient>
+      <marker id="arrowCyan" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+        <path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="#2aa198"/>
+      </marker>
+      <marker id="arrowMagenta" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+        <path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="#d33682"/>
+      </marker>
+      <marker id="arrowBase" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+        <path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="#839496"/>
+      </marker>
+    </defs>
+
+    <!-- Background -->
+    <rect width="1200" height="660" rx="14" fill="url(#solarBg)" stroke="#2aa198" stroke-opacity="0.45" stroke-width="1.5"/>
+
+    <!-- Header -->
+    <text x="40" y="48" fill="#fdf6e3" font-size="24" font-weight="700">NeuroLoop — Open Channel-Mixing Autoencoder</text>
+    <text x="40" y="74" fill="#93a1a1" font-size="13.5">Rust DenseAE (KRNLAE02) · 16,384 Hz PCM16 · 18D Latent · Dynamic Matrix Mixing</text>
+
+    <!-- Row 1: Main Forward Path -->
+    <!-- Input Slice -->
+    <rect x="40" y="135" width="160" height="106" rx="10" fill="url(#cyanBox)" stroke="#2aa198" stroke-width="1.5"/>
+    <text x="120" y="168" text-anchor="middle" fill="#fdf6e3" font-size="15" font-weight="700">Input Slice x</text>
+    <text x="120" y="191" text-anchor="middle" fill="#a8e6e1" font-size="12">dim = slice_dim</text>
+    <text x="120" y="211" text-anchor="middle" fill="#7ec4be" font-size="11">slices.json / 3s fallback</text>
+
+    <!-- Encoder -->
+    <rect x="245" y="135" width="180" height="106" rx="10" fill="url(#cyanBox)" stroke="#2aa198" stroke-width="1.5"/>
+    <text x="335" y="168" text-anchor="middle" fill="#fdf6e3" font-size="15" font-weight="700">Encoder</text>
+    <text x="335" y="191" text-anchor="middle" fill="#a8e6e1" font-size="12">w_enc (18×dim), b_enc</text>
+    <text x="335" y="211" text-anchor="middle" fill="#7ec4be" font-size="11">tanh + pow2_jitter (train)</text>
+
+    <!-- Latent h -->
+    <rect x="470" y="135" width="165" height="106" rx="10" fill="url(#magentaBox)" stroke="#d33682" stroke-width="1.5"/>
+    <text x="552" y="168" text-anchor="middle" fill="#fdf6e3" font-size="15" font-weight="700">Latent h</text>
+    <text x="552" y="191" text-anchor="middle" fill="#f7b8d5" font-size="12">18D bounded [-1, 1]</text>
+    <text x="552" y="211" text-anchor="middle" fill="#e08ab3" font-size="11">deterministic at inference</text>
+
+    <!-- Open Channel Mixing -->
+    <rect x="755" y="135" width="185" height="106" rx="10" fill="url(#magentaBox)" stroke="#d33682" stroke-width="1.5"/>
+    <text x="847" y="168" text-anchor="middle" fill="#fdf6e3" font-size="15" font-weight="700">Open Channel Mix</text>
+    <text x="847" y="191" text-anchor="middle" fill="#f7b8d5" font-size="12">h_mixed = m_dyn · h</text>
+    <text x="847" y="211" text-anchor="middle" fill="#e08ab3" font-size="11">18×18 open matrix</text>
+
+    <!-- Decoder -->
+    <rect x="985" y="135" width="175" height="106" rx="10" fill="url(#cyanBox)" stroke="#2aa198" stroke-width="1.5"/>
+    <text x="1072" y="168" text-anchor="middle" fill="#fdf6e3" font-size="15" font-weight="700">Decoder y</text>
+    <text x="1072" y="191" text-anchor="middle" fill="#a8e6e1" font-size="12">w_dec (dim×18), b_dec</text>
+    <text x="1072" y="211" text-anchor="middle" fill="#7ec4be" font-size="11">linear reconstruction</text>
+
+    <!-- Row 1 Connectors -->
+    <line x1="200" y1="188" x2="245" y2="188" stroke="#2aa198" stroke-width="2" marker-end="url(#arrowCyan)"/>
+    <line x1="425" y1="188" x2="470" y2="188" stroke="#2aa198" stroke-width="2" marker-end="url(#arrowCyan)"/>
+    <line x1="635" y1="188" x2="755" y2="188" stroke="#d33682" stroke-width="2" marker-end="url(#arrowMagenta)"/>
+    <text x="695" y="176" text-anchor="middle" fill="#f7b8d5" font-size="11">h</text>
+    <line x1="940" y1="188" x2="985" y2="188" stroke="#2aa198" stroke-width="2" marker-end="url(#arrowCyan)"/>
+
+    <!-- Row 2: Hyper-Mix & Base Matrix -->
+    <!-- Hyper-Mix Network -->
+    <rect x="440" y="330" width="225" height="102" rx="10" fill="url(#panelBox)" stroke="#2aa198" stroke-width="1.5"/>
+    <text x="552" y="362" text-anchor="middle" fill="#fdf6e3" font-size="14" font-weight="700">Hyper-Mix Branch</text>
+    <text x="552" y="384" text-anchor="middle" fill="#a8e6e1" font-size="12">w_hyper (324×18), b_hyper</text>
+    <text x="552" y="405" text-anchor="middle" fill="#7ec4be" font-size="11">Δ = 0.20 · tanh(W_h · h + b_h)</text>
+
+    <!-- Base Matrix m_mix -->
+    <rect x="745" y="330" width="205" height="102" rx="10" fill="url(#panelBox)" stroke="#d33682" stroke-width="1.5"/>
+    <text x="847" y="362" text-anchor="middle" fill="#fdf6e3" font-size="14" font-weight="700">Base Matrix m_mix</text>
+    <text x="847" y="384" text-anchor="middle" fill="#f7b8d5" font-size="12">18×18 (init ≈ I + noise)</text>
+    <text x="847" y="405" text-anchor="middle" fill="#e08ab3" font-size="11">m_dyn = m_mix + Δ</text>
+
+    <!-- Clean orthogonal routing (no text overlap) -->
+    <line x1="552" y1="241" x2="552" y2="330" stroke="#d33682" stroke-width="2" marker-end="url(#arrowMagenta)"/>
+    <line x1="665" y1="381" x2="745" y2="381" stroke="#d33682" stroke-width="2" stroke-dasharray="5 4" marker-end="url(#arrowMagenta)"/>
+    <text x="705" y="369" text-anchor="middle" fill="#f7b8d5" font-size="11">Δ</text>
+    <line x1="847" y1="330" x2="847" y2="241" stroke="#d33682" stroke-width="2" marker-end="url(#arrowMagenta)"/>
+
+    <!-- Row 3: Training & Serving -->
+    <!-- Training & Checkpoints -->
+    <rect x="40" y="512" width="555" height="108" rx="10" fill="url(#panelBox)" stroke="#2aa198" stroke-width="1.5"/>
+    <text x="60" y="542" fill="#fdf6e3" font-size="14.5" font-weight="700">Training &amp; Checkpoints</text>
+    <text x="60" y="566" fill="#a8e6e1" font-size="12">Losses: MSE + λ_rms·RMS (1.0) + λ_h2 + λ_overlap + λ_z2 + λ_mix + hyper_L2</text>
+    <text x="60" y="588" fill="#839496" font-size="12">Optimizer: Adam1D + exp annealing · Best checkpoint: weights.bin (KRNLAE02)</text>
+
+    <!-- Inference, OLA & HTTP Server -->
+    <rect x="635" y="512" width="525" height="108" rx="10" fill="url(#panelBox)" stroke="#d33682" stroke-width="1.5"/>
+    <text x="655" y="542" fill="#fdf6e3" font-size="14.5" font-weight="700">Inference, Walk &amp; HTTP Server</text>
+    <text x="655" y="566" fill="#f7b8d5" font-size="12">render_steps_wav: speed-adaptive OLA + latent RMS matching + peak limit</text>
+    <text x="655" y="588" fill="#93a1a1" font-size="12">Cycle-grad walk · Endpoints: /, /song, /slices, /latent, /generate, /train</text>
+
+    <!-- Reconstruction feedback line routed strictly outside boxes (left margin channel) -->
+    <path d="M 1072 241 L 1072 282 L 22 282 L 22 566 L 40 566" fill="none" stroke="#2aa198" stroke-width="1.6" stroke-dasharray="4 4" marker-end="url(#arrowCyan)"/>
+    <text x="125" y="274" text-anchor="middle" fill="#a8e6e1" font-size="11">y − x (reconstruction &amp; RMS error)</text>
+
+    <!-- Server link from Base Matrix down into HTTP block -->
+    <path d="M 897 432 L 897 512" fill="none" stroke="#d33682" stroke-width="1.6" stroke-dasharray="4 4" marker-end="url(#arrowMagenta)"/>
+    <text x="935" y="476" fill="#f7b8d5" font-size="11">serve</text>
+  </svg>
