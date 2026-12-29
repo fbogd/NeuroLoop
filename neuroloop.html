@@ -317,7 +317,7 @@
 
     .walk-row {
       display: grid;
-      grid-template-columns: auto minmax(110px, 138px) 1fr auto auto;
+      grid-template-columns: minmax(120px, 160px) minmax(175px, 220px) minmax(120px, 1fr) auto auto;
       gap: 8px;
       align-items: center;
       padding: 7px 10px;
@@ -351,11 +351,53 @@
       border-color: rgba(255, 46, 166, 0.38);
     }
 
-    .walk-anchor-spacer {
+    .walk-time-group {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      min-width: 0;
+      width: 100%;
+    }
+
+    .walk-time-slot {
+      width: 100%;
+      height: 30px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      border-radius: 6px;
       font-size: 11px;
-      color: var(--muted);
       font-family: ui-monospace, monospace;
+      min-width: 0;
+    }
+
+    .walk-anchor-spacer {
+      color: var(--muted);
+      background: rgba(6, 8, 13, 0.55);
+      border: 1px dashed var(--border);
       white-space: nowrap;
+    }
+
+    .walk-time-input {
+      width: 100%;
+      height: 30px;
+      text-align: center;
+      font-family: ui-monospace, monospace;
+      min-width: 0;
+    }
+
+    .walk-frac-pill {
+      flex-shrink: 0;
+      font-size: 10px;
+      font-weight: 700;
+      font-family: ui-monospace, monospace;
+      padding: 3px 8px;
+      border-radius: 999px;
+      color: var(--solar);
+      background: rgba(255, 184, 77, 0.14);
+      border: 1px solid rgba(255, 184, 77, 0.42);
+      white-space: nowrap;
+      line-height: 1.4;
     }
 
     .walk-preview {
@@ -365,6 +407,23 @@
       overflow: hidden;
       text-overflow: ellipsis;
       white-space: nowrap;
+    }
+
+    .walk-actions {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .walk-load-btn {
+      min-width: 96px;
+      height: 30px;
+    }
+
+    .walk-del-btn {
+      width: 34px;
+      height: 30px;
+      padding: 0;
     }
 
     .fx-grid {
@@ -798,7 +857,29 @@
       .arr-track-actions { justify-content: flex-end; }
       .arr-grid-lane { grid-auto-columns: minmax(120px, 1fr); }
       .arr-grid-cell { min-width: 120px; }
-      .walk-row { grid-template-columns: 1fr auto; }
+      .walk-row {
+        grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+        gap: 8px;
+      }
+      .walk-time-group {
+        grid-column: 1 / -1;
+      }
+      .walk-preview {
+        grid-column: 1 / -1;
+      }
+      .walk-actions {
+        grid-column: 1 / -1;
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) 44px;
+        gap: 8px;
+      }
+      .walk-load-btn {
+        min-width: 0;
+        width: 100%;
+      }
+      .walk-del-btn {
+        width: 100%;
+      }
     }
 
     .slice-pills {
@@ -1011,9 +1092,10 @@
             <select id="sel-morph-curve" title="Interpolation curve for latent walk">
               <option value="linear" selected>linear</option>
               <option value="smoothstep">smoothstep</option>
-              <option value="bezier">bezier</option>
+              <option value="halfcircle">halfcircle</option>
             </select>
           </label>
+          <button type="button" id="btn-range-toggle" title="Toggle vertical fader range between [-1, 1] and slice [min, max]">Range: -1..1</button>
           <button id="btn-reset-faders">Reset</button>
           <button id="btn-random">Random</button>
           <button id="btn-zero">Zero</button>
@@ -1166,7 +1248,7 @@
 
     <footer class="export-footer">
       <button id="btn-wav-export" class="wav-export">Export WAV</button>
-      <span class="status" id="export-status">Download arrangement tracks including FX as a 16-bit WAV.</span>
+      <span class="status" id="export-status">Download arrangement tracks including FX as WAV.</span>
     </footer>
   </div>
 
@@ -1181,10 +1263,11 @@
 
     const DEFAULT_SERVER_SAMPLE_RATE = 16384;
     const DEFAULT_LATENT_DIM = 18;
-    const FAD_MIN = -2.5;
-    const FAD_MAX = 2.5;
+    const FAD_MIN = -1.0;
+    const FAD_MAX = 1.0;
     const FADER_RANGE_H = 124;
     const DEFAULT_FADE_SEC = 0.15;
+    const AT_SEC_MIN_STEP = 1;
 
     const state = {
       data: null,
@@ -1201,6 +1284,7 @@
       serverSampleRate: DEFAULT_SERVER_SAMPLE_RATE,
       walkSteps: [],
       morphCurve: "linear",
+      rangeMode: "unit", // "unit" -> [-1, 1], "slice" -> [min, max] from h_vecs
       sliceSampleCache: new Map(),
       songBuffer: null,
       songSamples: null,
@@ -1298,27 +1382,44 @@
       return Array.from({ length: dims }, (_, i) => clampLatent(src[i] ?? 0));
     }
 
-    function computeFaderBoundsForDim(dim) {
-      const hVecs = state.data?.h_vecs || [];
-      let minVal = Infinity;
-      let maxVal = -Infinity;
-      let count = 0;
+    function sampleTanhUnit() {
+      const u1 = Math.max(1e-7, Math.random());
+      const u2 = Math.random();
+      const z = Math.sqrt(-2.0 * Math.log(u1)) * Math.cos(2.0 * Math.PI * u2);
+      const sign = Math.random() < 0.5 ? -1 : 1;
+      return Math.max(FAD_MIN, Math.min(FAD_MAX, sign * Math.abs(Math.tanh(z))));
+    }
 
+    function sampleLatentForDim(d) {
+      const { min, max } = getFaderBound(d);
+      const u = sampleTanhUnit();
+      const t = (u + 1) * 0.5;
+      return min + t * (max - min);
+    }
+
+    function sampleRangeAwareLatentVector() {
+      const dims = getLatentDims();
+      return Array.from({ length: dims }, (_, d) => sampleLatentForDim(d));
+    }
+
+    function computeFaderBoundsForDim(d) {
+      if (state.rangeMode !== "slice") {
+        return { min: FAD_MIN, max: FAD_MAX, hasSlices: false };
+      }
+      const hVecs = state.data?.h_vecs || [];
+      let minV = Infinity;
+      let maxV = -Infinity;
       for (let s = 0; s < hVecs.length; s++) {
-        const v = hVecs[s]?.[dim];
+        const v = hVecs[s]?.[d];
         if (typeof v === "number" && Number.isFinite(v)) {
-          if (v < minVal) minVal = v;
-          if (v > maxVal) maxVal = v;
-          count++;
+          if (v < minV) minV = v;
+          if (v > maxV) maxV = v;
         }
       }
-
-      if (count === 0) return { min: FAD_MIN, max: FAD_MAX, hasSlices: false };
-      if (Math.abs(maxVal - minVal) < 1e-6) {
-        const pad = Math.max(0.1, Math.abs(minVal) * 0.1);
-        return { min: minVal - pad, max: maxVal + pad, hasSlices: true };
+      if (!Number.isFinite(minV) || !Number.isFinite(maxV) || minV === maxV) {
+        return { min: FAD_MIN, max: FAD_MAX, hasSlices: false };
       }
-      return { min: minVal, max: maxVal, hasSlices: true };
+      return { min: minV, max: maxV, hasSlices: true };
     }
 
     function refreshFaderBounds() {
@@ -1326,16 +1427,22 @@
       state.faderBounds = Array.from({ length: dims }, (_, d) => computeFaderBoundsForDim(d));
     }
 
-    function getFaderBound(dim) {
-      const b = state.faderBounds?.[dim];
-      if (b && Number.isFinite(b.min) && Number.isFinite(b.max) && b.max > b.min) return b;
-      return computeFaderBoundsForDim(dim);
+    function getFaderBound(d = 0) {
+      return state.faderBounds[d] || { min: FAD_MIN, max: FAD_MAX, hasSlices: false };
     }
 
-    function clampToFaderBound(v, dim) {
+    function clampToFaderBound(v, d = 0) {
       const n = Number.isFinite(v) ? v : 0;
-      const { min, max } = getFaderBound(dim);
+      const { min, max } = getFaderBound(d);
       return Math.max(min, Math.min(max, n));
+    }
+
+    function updateRangeToggleButton() {
+      const btn = document.getElementById("btn-range-toggle");
+      if (!btn) return;
+      const isSlice = state.rangeMode === "slice";
+      btn.textContent = isSlice ? "Range: min..max" : "Range: -1..1";
+      btn.classList.toggle("mode-active", isSlice);
     }
 
     function buildLatentBasisFromSlices() {
@@ -1377,7 +1484,6 @@
 
       const centered = rows.map(r => r.map((v, d) => v - mean[d]));
 
-      // Kovarianz-Matrix (D x D)
       const cov = Array.from({ length: dims }, () => new Float64Array(dims));
       for (const row of centered) {
         for (let i = 0; i < dims; i++) {
@@ -1450,7 +1556,6 @@
         }
         axes.push(v);
 
-        // Deflation
         for (let i = 0; i < dims; i++) {
           for (let j = 0; j < dims; j++) {
             workCov[i][j] -= lambda * v[i] * v[j];
@@ -1642,36 +1747,101 @@
       return Math.max(0.1, len / sr);
     }
 
-    function computeNextChunkPosSec() {
-      const sliceSec = getCurrentSliceLengthSec();
-      if (state.walkSteps.length === 0) return 0;
-      const prev = state.walkSteps[state.walkSteps.length - 1];
-      const prevPos = Number(prev?.durationSec) || 0;
-      return Number((prevPos + sliceSec).toFixed(2));
+    function toIntAtSec(raw, fallback = 0) {
+      const n = Number(raw);
+      return Number.isFinite(n) ? Math.round(n) : Math.round(fallback);
     }
 
-    function normalizeWalkDurations() {
+    function getStepAtSec(step) {
+      const raw = Number(step?.atSec);
+      return Number.isFinite(raw) ? Math.round(raw) : null;
+    }
+
+    function computeNextChunkPosSec() {
+      const stepInt = Math.max(1, Math.round(AT_SEC_MIN_STEP));
+      if (state.walkSteps.length === 0) return 0;
+      const prev = state.walkSteps[state.walkSteps.length - 1];
+      const prevPos = getStepAtSec(prev) ?? 0;
+      return prevPos + stepInt;
+    }
+
+    function ensureWalkSuggestions() {
       const n = state.walkSteps.length;
       if (n === 0) return;
-      const sliceSec = getCurrentSliceLengthSec();
-      state.walkSteps[0].durationSec = 0;
+      const stepInt = Math.max(1, Math.round(AT_SEC_MIN_STEP));
+      if (getStepAtSec(state.walkSteps[0]) === null) {
+        state.walkSteps[0].atSec = 0;
+      }
       for (let i = 1; i < n; i++) {
-        const cur = Number(state.walkSteps[i].durationSec);
-        if (!Number.isFinite(cur) || cur <= 0) {
-          const prevPos = Number(state.walkSteps[i - 1].durationSec) || 0;
-          state.walkSteps[i].durationSec = Number((prevPos + sliceSec).toFixed(2));
+        if (getStepAtSec(state.walkSteps[i]) === null) {
+          const prevPos = getStepAtSec(state.walkSteps[i - 1]) ?? (i - 1) * stepInt;
+          state.walkSteps[i].atSec = prevPos + stepInt;
         }
       }
+    }
+
+    function enforceStrictlyMonotonicWalkAtSec(steps = state.walkSteps, minStep = AT_SEC_MIN_STEP) {
+      if (!Array.isArray(steps) || steps.length === 0) return steps;
+      const stepInt = Math.max(1, Math.round(minStep));
+      steps[0].atSec = 0;
+      let prev = 0;
+      for (let i = 1; i < steps.length; i++) {
+        const raw = Number(steps[i]?.atSec);
+        const minAllowed = prev + stepInt;
+        const nextVal = Number.isFinite(raw) ? Math.max(minAllowed, Math.round(raw)) : minAllowed;
+        steps[i].atSec = nextVal;
+        prev = nextVal;
+      }
+      return steps;
+    }
+
+    function getWalkFractionDenom(steps = state.walkSteps) {
+      if (!Array.isArray(steps) || steps.length === 0) return 1;
+      const last = getStepAtSec(steps[steps.length - 1]) ?? 0;
+      return Math.max(1, last);
+    }
+
+    function syncWalkFractionPills(previewOverrides = null) {
+      const list = document.getElementById("walk-steps-list");
+      if (!list) return;
+      const rows = list.querySelectorAll(".walk-row");
+      const values = state.walkSteps.map((step, idx) => {
+        if (idx === 0) return 0;
+        if (previewOverrides && Number.isFinite(previewOverrides[idx])) {
+          return Math.round(previewOverrides[idx]);
+        }
+        return toIntAtSec(step.atSec, idx);
+      });
+      const denom = Math.max(1, values.length ? Math.max(...values) : 1);
+      values.forEach((num, idx) => {
+        const pill = rows[idx]?.querySelector(".walk-frac-pill");
+        if (pill) pill.textContent = `${num}/${denom}`;
+      });
+    }
+
+    function syncWalkAtSecInputsFromState() {
+      const list = document.getElementById("walk-steps-list");
+      if (!list) return;
+      const rows = list.querySelectorAll(".walk-row");
+      state.walkSteps.forEach((step, idx) => {
+        const inp = rows[idx]?.querySelector(".walk-time-input");
+        if (inp && document.activeElement !== inp) {
+          inp.value = String(toIntAtSec(step.atSec, idx));
+        }
+      });
+      syncWalkFractionPills();
     }
 
     function renderWalkSteps() {
       const list = document.getElementById("walk-steps-list"), summary = document.getElementById("walk-summary");
       if (!list) return;
-      normalizeWalkDurations();
+      ensureWalkSuggestions();
+      enforceStrictlyMonotonicWalkAtSec();
       list.innerHTML = "";
       const totalSteps = state.walkSteps.length;
-      const lastPos = totalSteps > 0 ? Number(state.walkSteps[totalSteps - 1].durationSec) || 0 : 0;
-      if (summary) summary.textContent = totalSteps === 0 ? "0 Chunks (Single Latent)" : `${totalSteps} Chunks · End ${lastPos.toFixed(2)}s`;
+      const lastPos = totalSteps > 0 ? (getStepAtSec(state.walkSteps[totalSteps - 1]) ?? 0) : 0;
+      const denom = getWalkFractionDenom();
+      if (summary) summary.textContent = totalSteps === 0 ? "0 Chunks (Single Latent)" : `${totalSteps} Chunks · Last ${lastPos}s`;
       const dims = getLatentDims();
       state.walkSteps.forEach((step, idx) => {
         const isStart = idx === 0;
@@ -1688,25 +1858,55 @@
           const badge = document.createElement("span"); badge.className = "walk-anchor-badge end"; badge.textContent = "End";
           lbl.appendChild(badge);
         }
-        let durControl;
+        const timeGroup = document.createElement("div");
+        timeGroup.className = "walk-time-group";
+        let atControl;
         if (isAnchor) {
-          durControl = document.createElement("span"); durControl.className = "walk-anchor-spacer";
-          durControl.textContent = "@ 0.00s (start)";
+          atControl = document.createElement("span");
+          atControl.className = "walk-time-slot walk-anchor-spacer";
+          atControl.textContent = "@ 0s (start)";
         } else {
-          durControl = document.createElement("input"); durControl.type = "number"; durControl.min = "0.05"; durControl.max = "300.0"; durControl.step = "0.05"; durControl.value = String(step.durationSec ?? getCurrentSliceLengthSec().toFixed(2));
-          durControl.title = "Chunk timeline position (s)";
-          durControl.addEventListener("change", () => { step.durationSec = Math.max(0.05, parseFloat(durControl.value) || 0.05); renderWalkSteps(); });
+          atControl = document.createElement("input");
+          atControl.type = "number";
+          atControl.step = "1";
+          atControl.className = "walk-time-slot walk-time-input";
+          atControl.value = String(toIntAtSec(step.atSec, idx));
+          atControl.title = "Chunk start time at_sec (integer seconds, strictly monotonic)";
+          atControl.addEventListener("input", () => {
+            const parsed = parseInt(String(atControl.value).trim(), 10);
+            step.atSec = Number.isFinite(parsed) ? parsed : null;
+            const overrides = state.walkSteps.map((s, i) => {
+              if (i === 0) return 0;
+              if (i === idx && Number.isFinite(parsed)) return parsed;
+              return toIntAtSec(s.atSec, i);
+            });
+            syncWalkFractionPills(overrides);
+          });
+          atControl.addEventListener("blur", () => {
+            const parsed = parseInt(String(atControl.value).trim(), 10);
+            step.atSec = Number.isFinite(parsed) ? parsed : idx;
+            enforceStrictlyMonotonicWalkAtSec();
+            syncWalkAtSecInputsFromState();
+            const curLast = state.walkSteps.length > 0 ? (getStepAtSec(state.walkSteps[state.walkSteps.length - 1]) ?? 0) : 0;
+            if (summary) summary.textContent = `${state.walkSteps.length} Chunks · Last ${curLast}s`;
+          });
         }
+        const fracPill = document.createElement("span");
+        fracPill.className = "walk-frac-pill";
+        fracPill.textContent = `${isAnchor ? 0 : toIntAtSec(step.atSec, idx)}/${denom}`;
+        fracPill.title = "Relative at_sec fraction against max at_sec";
+        timeGroup.append(atControl, fracPill);
         const preview = document.createElement("span"); preview.className = "walk-preview"; preview.textContent = `z=[${step.latent.slice(0, 4).map(v => Number(v).toFixed(3)).join(", ")}...]`;
-        const useBtn = document.createElement("button"); useBtn.type = "button"; useBtn.textContent = "Load Faders";
+        const actions = document.createElement("div"); actions.className = "walk-actions";
+        const useBtn = document.createElement("button"); useBtn.type = "button"; useBtn.className = "walk-load-btn"; useBtn.textContent = "Load Faders";
         useBtn.addEventListener("click", () => { state.latentValues = Array.from({ length: dims }, (_, d) => clampToFaderBound(step.latent[d] ?? 0, d)); buildFaders(); state.dirtyCloud = true; });
-        const delBtn = document.createElement("button"); delBtn.type = "button"; delBtn.textContent = "×";
+        const delBtn = document.createElement("button"); delBtn.type = "button"; delBtn.className = "walk-del-btn"; delBtn.textContent = "×";
         delBtn.addEventListener("click", () => {
           state.walkSteps.splice(idx, 1);
-          normalizeWalkDurations();
           renderWalkSteps();
         });
-        row.append(lbl, durControl, preview, useBtn, delBtn); list.appendChild(row);
+        actions.append(useBtn, delBtn);
+        row.append(lbl, timeGroup, preview, actions); list.appendChild(row);
       });
     }
 
@@ -1721,7 +1921,7 @@
       return [];
     }
 
-    function clampLatent(v) { return Math.max(FAD_MIN * 4, Math.min(FAD_MAX * 4, Number.isFinite(v) ? v : 0)); }
+    function clampLatent(v) { return Math.max(FAD_MIN, Math.min(FAD_MAX, Number.isFinite(v) ? v : 0)); }
 
     function buildFaders() {
       const grid = document.getElementById("faders-grid");
@@ -1731,17 +1931,20 @@
       document.getElementById("fader-dim-label").textContent = String(dims);
 
       refreshFaderBounds();
+      updateRangeToggleButton();
       const hVecs = state.data?.h_vecs || [];
 
       for (let d = 0; d < dims; d++) {
-        const { min: bMin, max: bMax } = getFaderBound(d);
+        const bound = getFaderBound(d);
+        const bMin = bound.min;
+        const bMax = bound.max;
         const colDiv = document.createElement("div"); colDiv.className = "fader";
 
         const valSpan = document.createElement("span");
-        const curVal = clampToFaderBound(state.latentValues[d] ?? bMin, d);
+        const curVal = clampToFaderBound(state.latentValues[d] ?? 0, d);
         state.latentValues[d] = curVal;
         valSpan.textContent = curVal.toFixed(3);
-        valSpan.title = `Current: ${curVal.toFixed(4)} · Range: [${bMin.toFixed(3)}, ${bMax.toFixed(3)}]`;
+        valSpan.title = `Current: ${curVal.toFixed(4)} · Range: [${bMin.toFixed(2)}, ${bMax.toFixed(2)}]`;
 
         const maxLbl = document.createElement("span"); maxLbl.className = "fader-bound"; maxLbl.textContent = bMax.toFixed(2);
         const track = document.createElement("div"); track.className = "fader-track";
@@ -1779,7 +1982,7 @@
           const v = clampToFaderBound(parseFloat(inp.value), d);
           state.latentValues[d] = v;
           valSpan.textContent = v.toFixed(3);
-          valSpan.title = `Current: ${v.toFixed(4)} · Range: [${bMin.toFixed(3)}, ${bMax.toFixed(3)}]`;
+          valSpan.title = `Current: ${v.toFixed(4)} · Range: [${bMin.toFixed(2)}, ${bMax.toFixed(2)}]`;
           state.dirtyCloud = true;
         });
 
@@ -2351,7 +2554,7 @@
     function normalizeMorphCurveValue(raw) {
       const v = String(raw ?? "linear").toLowerCase();
       if (v === "smoothstep") return "smoothstep";
-      if (v === "bezier" || v === "arc" || v === "curve") return "bezier";
+      if (v === "halfcircle" || v === "bezier" || v === "arc" || v === "curve") return "halfcircle";
       return "linear";
     }
     function parseMorphCurve() {
@@ -2460,14 +2663,20 @@
     }
 
     function savePointJson() {
+      enforceStrictlyMonotonicWalkAtSec();
       const tpl = parseInt(document.getElementById("sel-template").value, 10);
       const walkTotal = state.walkSteps.length;
       const payload = {
         format: "neuroloop-point-v1", saved_at: new Date().toISOString(), active_slice: state.activeSlice,
         template_slice: Number.isFinite(tpl) ? tpl : null, duration_sec: parseDurationSec(), walk_slices: parseWalkSlices(),
-        morph_curve: parseMorphCurve(), export_fade: Boolean(state.exportFade),
+        morph_curve: parseMorphCurve(), range_mode: state.rangeMode, export_fade: Boolean(state.exportFade),
         m_mix_grid: state.mixMatrixGrid, m_mix_custom: state.mixMatrixCustom,
-        chunk_walk: state.walkSteps.map((s, idx) => ({ duration_sec: isAnchorChunk(idx, walkTotal) ? 0 : Math.max(0.05, Number(s.durationSec) || 0.05), latent: toLatentPayloadVector(s.latent) })),
+        chunk_walk: state.walkSteps.map((s, idx) => {
+          const entry = { latent: toLatentPayloadVector(s.latent) };
+          if (isAnchorChunk(idx, walkTotal)) entry.at_sec = 0;
+          else entry.at_sec = toIntAtSec(s.atSec, idx);
+          return entry;
+        }),
         fx: { ...state.fx },
         arrangement_tracks: state.arrangementTracks.map(t => ({ id: t.id, name: t.name, active: t.active, gain: t.gain, clips: t.clips.map(c => ({ id: c.id, slot: c.slot ?? 0, sliceIndex: c.sliceIndex })) })),
         latent_dims: getLatentDims(), sphere_anchor: clampAnchorToCloudBounds(state.sphereAnchor).map(v => Number(v.toFixed(4))),
@@ -2485,6 +2694,10 @@
       const st = document.getElementById("gen-status");
       try {
         const p = JSON.parse(await file.text()), dims = getLatentDims();
+        if (p.range_mode === "slice" || p.range_mode === "unit") {
+          state.rangeMode = p.range_mode;
+        }
+        refreshFaderBounds();
         if (Array.isArray(p.sphere_anchor) && p.sphere_anchor.length >= 3) state.sphereAnchor = clampAnchorToCloudBounds(p.sphere_anchor);
         state.customLatentPoint = Array.isArray(p.custom_latent_point) && p.custom_latent_point.length >= 3
           ? clampAnchorToCloudBounds(p.custom_latent_point)
@@ -2493,18 +2706,19 @@
         if (Array.isArray(p.latent_coords) && p.latent_coords.length) state.latentValues = Array.from({ length: dims }, (_, i) => clampToFaderBound(p.latent_coords[i] ?? 0, i));
         if (Array.isArray(p.chunk_walk)) {
           const arr = p.chunk_walk.filter(s => Array.isArray(s.latent));
-          const sliceSec = getCurrentSliceLengthSec();
+          const stepInt = Math.max(1, Math.round(AT_SEC_MIN_STEP));
           let prevPos = 0;
           state.walkSteps = arr.map((s, idx) => {
             if (idx === 0) {
               prevPos = 0;
-              return { durationSec: 0, latent: toLatentPayloadVector(s.latent) };
+              return { atSec: 0, latent: toLatentPayloadVector(s.latent) };
             }
-            const rawSec = Number(s.duration_sec);
-            const nextPos = Number.isFinite(rawSec) && rawSec > 0 ? Number(rawSec.toFixed(2)) : Number((prevPos + sliceSec).toFixed(2));
-            prevPos = nextPos;
-            return { durationSec: nextPos, latent: toLatentPayloadVector(s.latent) };
+            const rawAt = Number(s.at_sec ?? s.duration_sec);
+            const atSec = Number.isFinite(rawAt) ? Math.round(rawAt) : prevPos + stepInt;
+            prevPos = atSec;
+            return { atSec, latent: toLatentPayloadVector(s.latent) };
           });
+          enforceStrictlyMonotonicWalkAtSec();
           renderWalkSteps();
         }
         if (typeof p.morph_curve === "string") {
@@ -2805,7 +3019,17 @@
         const dims = getLatentDims(), walkSlices = parseWalkSlices(), xfadeSamples = Math.max(0, parseInt(document.getElementById("inp-xfade-samples").value || "0", 10) || 0), morphCurve = parseMorphCurve(), mMixPayload = getMixMatrixPayload();
         const payload = { latent: toLatentPayloadVector(state.latentValues), walk_slices: walkSlices, xfade_samples: xfadeSamples, morph_curve: morphCurve, normalize: true };
         if (mMixPayload) payload.m_mix = mMixPayload;
-        if (state.walkSteps.length > 0) { const totalSteps = state.walkSteps.length; payload.chunk_walk = state.walkSteps.map((s, idx) => ({ duration_sec: isAnchorChunk(idx, totalSteps) ? 0 : Math.max(0.05, Number(s.durationSec) || 0.05), latent: toLatentPayloadVector(s.latent) })); }
+        if (state.walkSteps.length > 0) {
+          enforceStrictlyMonotonicWalkAtSec();
+          syncWalkAtSecInputsFromState();
+          const totalSteps = state.walkSteps.length;
+          payload.chunk_walk = state.walkSteps.map((s, idx) => {
+            const entry = { latent: toLatentPayloadVector(s.latent) };
+            if (isAnchorChunk(idx, totalSteps)) entry.at_sec = 0;
+            else entry.at_sec = toIntAtSec(s.atSec, idx);
+            return entry;
+          });
+        }
         const res = await fetch("/generate", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) });
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
         const wavBuf = await res.arrayBuffer(), sr = parseWavSampleRate(wavBuf) || getServerSampleRate(), decoded = decodeWavPcm16Mono(wavBuf);
@@ -2971,13 +3195,17 @@
       cloudCanvas.addEventListener("pointercancel", endCloudPtr);
 
       document.getElementById("sel-template").addEventListener("change", e => selectSlice(parseInt(e.target.value, 10) || 0));
+      document.getElementById("btn-range-toggle").addEventListener("click", () => {
+        state.rangeMode = state.rangeMode === "slice" ? "unit" : "slice";
+        refreshFaderBounds();
+        state.latentValues = state.latentValues.map((v, d) => clampToFaderBound(v, d));
+        updateRangeToggleButton();
+        buildFaders();
+        state.dirtyCloud = true;
+      });
       document.getElementById("btn-reset-faders").addEventListener("click", () => selectSlice(state.activeSlice));
       document.getElementById("btn-random").addEventListener("click", () => {
-        const dims = getLatentDims();
-        state.latentValues = Array.from({ length: dims }, (_, d) => {
-          const { min, max } = getFaderBound(d);
-          return min + Math.random() * (max - min);
-        });
+        state.latentValues = sampleRangeAwareLatentVector();
         syncFaderInputsFromState();
         state.dirtyCloud = true;
       });
@@ -2995,17 +3223,13 @@
       document.getElementById("btn-m-clear").addEventListener("click", e => { e.stopPropagation(); state.mixMatrixGrid = state.serverMixMatrix ? normalizeMatrixFromApi(state.serverMixMatrix) : null; state.mixMatrixCustom = false; renderMixMatrixTable(); });
 
       document.getElementById("btn-walk-add-current").addEventListener("click", () => {
-        state.walkSteps.push({ durationSec: computeNextChunkPosSec(), latent: toLatentPayloadVector(state.latentValues) });
+        state.walkSteps.push({ atSec: computeNextChunkPosSec(), latent: toLatentPayloadVector(state.latentValues) });
         renderWalkSteps();
       });
       document.getElementById("btn-walk-add-random").addEventListener("click", () => {
-        const dims = getLatentDims();
         state.walkSteps.push({
-          durationSec: computeNextChunkPosSec(),
-          latent: Array.from({ length: dims }, (_, d) => {
-            const { min, max } = getFaderBound(d);
-            return min + Math.random() * (max - min);
-          }),
+          atSec: computeNextChunkPosSec(),
+          latent: sampleRangeAwareLatentVector(),
         });
         renderWalkSteps();
       });
@@ -3027,7 +3251,7 @@
     }
 
     async function init() {
-      wireEvents(); syncFxControls(); renderWalkSteps();
+      wireEvents(); syncFxControls(); updateRangeToggleButton(); renderWalkSteps();
       const chkFade = document.getElementById("chk-export-fade");
       if (chkFade) chkFade.checked = Boolean(state.exportFade);
       try {
