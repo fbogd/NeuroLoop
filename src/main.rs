@@ -7,23 +7,35 @@ use std::sync::Arc;
 
 const SAMPLE_RATE: usize = 16_384;
 const DEFAULT_SLICE_SAMPLES: usize = SAMPLE_RATE * 3; // Fallback without slices.json
-const LATENT_DIM: usize = 18;
+const LATENT_DIM: usize = 64;
 const MIX_LEN: usize = LATENT_DIM * LATENT_DIM;
 const BEST_SEED: u64 = 0x9E37_79B9_D1B5_4A32;
 const LATENT_BMP: &str = "latent_3d.bmp";
 const WEIGHTS_FILE: &str = "weights.bin";
-const WEIGHTS_MAGIC: &[u8; 8] = b"KRNLAE02";
+const WEIGHTS_MAGIC_V2: &[u8; 8] = b"KRNLAE02";
+const WEIGHTS_MAGIC_V3: &[u8; 8] = b"KRNLAE03";
 const SAVE_EVERY_EPOCHS: usize = 250;
 const RAND_WAV_COUNT: usize = 4;
 const WALK_CHUNK_SAMPLES: usize = 57_344; // ~3.5 s at 16384 Hz (7 s at 8192 Hz)
 const WALK_XFADE_SAMPLES: usize = 512; // Weichere Übergänge in /generate
-const MAX_STUCK_CHUNKS: usize = 3; // Nach max. 3 sehr ähnlichen Chunks weiterdriften
-const STUCK_DELTA_EPS: f32 = 0.015;
 const PERM_TARGET_PEAK: f32 = 1.0;
+const FAT_WAVE_LIFT_STRENGTH: f32 = 1.0;
+const FAT_WAVE_MAX_LIFT: f32 = 2.0;
+const FAT_WAVE_ENV_MS: usize = 1200;
 const LAMBDA_RMS: f32 = 1.0;
 const HYPER_MIX_SCALE: f32 = 0.20;
 const HYPER_L2_REG: f32 = 1e-5;
-const BEZIER_ARC_SCALE: f32 = 0.42;
+const SOFT_CATCH_KNEE: f32 = 0.85;
+const MDYN_MAX_ROW_NORM: f32 = 2.5;
+
+#[inline]
+fn dynamic_hmix_max_norm(latent_dim: usize, dim: usize, sample_rate: usize) -> f32 {
+    let k = latent_dim.max(1) as f32;
+    let d = dim.max(1) as f32;
+    let sr = sample_rate.max(1) as f32;
+    let audio_factor = ((64.0 + sr) / (k + d * sr)).sqrt().clamp(0.5, 1.5);
+    0.305 * k.sqrt() * audio_factor
+}
 
 #[derive(Clone)]
 struct TrainEpochLog {
@@ -39,6 +51,8 @@ struct TrainEpochLog {
 #[derive(Clone)]
 struct TrainReport {
     loaded_from_weights: bool,
+    resumed_training: bool,
+    total_trained_epochs: usize,
     wav_path: String,
     slices_path: String,
     slice_dim: usize,
@@ -67,6 +81,7 @@ struct ServerState {
     train_report: TrainReport,
 }
 
+#[derive(Clone)]
 struct Adam1D {
     m: Vec<f32>,
     v: Vec<f32>,
@@ -131,6 +146,28 @@ fn pow2_jitter(rng: &mut u64, prob: f32, jitter_scale: f32) -> f32 {
 }
 
 #[derive(Clone)]
+struct TrainMeta {
+    trained_epochs: u64,
+    best_epoch: u64,
+    best_mse: f32,
+    best_sat_ratio: f64,
+    best_score: f64,
+    jitter_rng: u64,
+    lr_enc: f32,
+    lr_dec: f32,
+    jitter_prob: f32,
+    jitter_scale: f32,
+    lambda_h2: f32,
+    lambda_overlap: f32,
+    lambda_z2: f32,
+    anneal_start_frac: f32,
+    lambda_mix: f32,
+    mix_rand_scale: f32,
+    mix_blend_eye: f32,
+    target_rms: f32,
+}
+
+#[derive(Clone)]
 struct AeWeights {
     w_enc: Vec<f32>,
     b_enc: Vec<f32>,
@@ -139,6 +176,14 @@ struct AeWeights {
     b_hyper: Vec<f32>,
     w_dec: Vec<f32>,
     b_dec: Vec<f32>,
+    opt_we: Option<Adam1D>,
+    opt_be: Option<Adam1D>,
+    opt_mix: Option<Adam1D>,
+    opt_whyper: Option<Adam1D>,
+    opt_bhyper: Option<Adam1D>,
+    opt_wd: Option<Adam1D>,
+    opt_bd: Option<Adam1D>,
+    meta: Option<TrainMeta>,
 }
 
 fn write_f32_slice<W: Write>(w: &mut W, data: &[f32]) -> io::Result<()> {
@@ -158,13 +203,42 @@ fn read_f32_vec<R: Read>(r: &mut R, len: usize) -> io::Result<Vec<f32>> {
     Ok(out)
 }
 
+fn write_adam<W: Write>(w: &mut W, opt: &Adam1D) -> io::Result<()> {
+    w.write_all(&(opt.t as u64).to_le_bytes())?;
+    w.write_all(&(opt.m.len() as u64).to_le_bytes())?;
+    write_f32_slice(w, &opt.m)?;
+    write_f32_slice(w, &opt.v)?;
+    Ok(())
+}
+
+fn read_adam<R: Read>(r: &mut R, expected_len: usize) -> io::Result<Adam1D> {
+    let mut u8_buf = [0u8; 8];
+    r.read_exact(&mut u8_buf)?;
+    let t = u64::from_le_bytes(u8_buf) as usize;
+    r.read_exact(&mut u8_buf)?;
+    let len = u64::from_le_bytes(u8_buf) as usize;
+    if len != expected_len {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!(
+                "Optimizer state length mismatch: got {}, expected {}",
+                len, expected_len
+            ),
+        ));
+    }
+    let m = read_f32_vec(r, len)?;
+    let v = read_f32_vec(r, len)?;
+    Ok(Adam1D { m, v, t })
+}
+
 fn save_weights_bin(path: &Path, dim: usize, snap: &AeWeights) -> io::Result<()> {
     let tmp_path = path.with_extension("bin.tmp");
     {
         let mut w = BufWriter::new(File::create(&tmp_path)?);
-        w.write_all(WEIGHTS_MAGIC)?;
+        w.write_all(WEIGHTS_MAGIC_V3)?;
         w.write_all(&(dim as u32).to_le_bytes())?;
         w.write_all(&(LATENT_DIM as u32).to_le_bytes())?;
+
         write_f32_slice(&mut w, &snap.w_enc)?;
         write_f32_slice(&mut w, &snap.b_enc)?;
         write_f32_slice(&mut w, &snap.m_mix)?;
@@ -172,6 +246,68 @@ fn save_weights_bin(path: &Path, dim: usize, snap: &AeWeights) -> io::Result<()>
         write_f32_slice(&mut w, &snap.b_hyper)?;
         write_f32_slice(&mut w, &snap.w_dec)?;
         write_f32_slice(&mut w, &snap.b_dec)?;
+
+        let meta = snap.meta.clone().unwrap_or(TrainMeta {
+            trained_epochs: 0,
+            best_epoch: 0,
+            best_mse: 0.0,
+            best_sat_ratio: 0.0,
+            best_score: 0.0,
+            jitter_rng: BEST_SEED,
+            lr_enc: 8e-5,
+            lr_dec: 2e-4,
+            jitter_prob: 0.7,
+            jitter_scale: 0.08,
+            lambda_h2: 2e-4,
+            lambda_overlap: 0.2,
+            lambda_z2: 0.005,
+            anneal_start_frac: 0.4,
+            lambda_mix: 1e-3,
+            mix_rand_scale: 0.08,
+            mix_blend_eye: 0.15,
+            target_rms: 0.0,
+        });
+
+        w.write_all(&meta.trained_epochs.to_le_bytes())?;
+        w.write_all(&meta.best_epoch.to_le_bytes())?;
+        w.write_all(&meta.best_mse.to_le_bytes())?;
+        w.write_all(&meta.best_sat_ratio.to_le_bytes())?;
+        w.write_all(&meta.best_score.to_le_bytes())?;
+        w.write_all(&meta.jitter_rng.to_le_bytes())?;
+        write_f32_slice(
+            &mut w,
+            &[
+                meta.lr_enc,
+                meta.lr_dec,
+                meta.jitter_prob,
+                meta.jitter_scale,
+                meta.lambda_h2,
+                meta.lambda_overlap,
+                meta.lambda_z2,
+                meta.anneal_start_frac,
+                meta.lambda_mix,
+                meta.mix_rand_scale,
+                meta.mix_blend_eye,
+                meta.target_rms,
+            ],
+        )?;
+
+        let empty_opt_we = Adam1D::new(snap.w_enc.len());
+        let empty_opt_be = Adam1D::new(LATENT_DIM);
+        let empty_opt_mix = Adam1D::new(MIX_LEN);
+        let empty_opt_whyper = Adam1D::new(snap.w_hyper.len());
+        let empty_opt_bhyper = Adam1D::new(MIX_LEN);
+        let empty_opt_wd = Adam1D::new(snap.w_dec.len());
+        let empty_opt_bd = Adam1D::new(dim);
+
+        write_adam(&mut w, snap.opt_we.as_ref().unwrap_or(&empty_opt_we))?;
+        write_adam(&mut w, snap.opt_be.as_ref().unwrap_or(&empty_opt_be))?;
+        write_adam(&mut w, snap.opt_mix.as_ref().unwrap_or(&empty_opt_mix))?;
+        write_adam(&mut w, snap.opt_whyper.as_ref().unwrap_or(&empty_opt_whyper))?;
+        write_adam(&mut w, snap.opt_bhyper.as_ref().unwrap_or(&empty_opt_bhyper))?;
+        write_adam(&mut w, snap.opt_wd.as_ref().unwrap_or(&empty_opt_wd))?;
+        write_adam(&mut w, snap.opt_bd.as_ref().unwrap_or(&empty_opt_bd))?;
+
         w.flush()?;
     }
     if path.exists() {
@@ -184,12 +320,15 @@ fn load_weights_bin(path: &Path, expected_dim: usize) -> io::Result<AeWeights> {
     let mut r = BufReader::new(File::open(path)?);
     let mut magic = [0u8; 8];
     r.read_exact(&mut magic)?;
-    if &magic != WEIGHTS_MAGIC {
+    let is_v3 = &magic == WEIGHTS_MAGIC_V3;
+    let is_v2 = &magic == WEIGHTS_MAGIC_V2;
+    if !is_v3 && !is_v2 {
         return Err(io::Error::new(
             io::ErrorKind::InvalidData,
-            "Invalid magic header in weights.bin (expected KRNLAE02)",
+            "Invalid magic header in weights.bin (expected KRNLAE02 or KRNLAE03)",
         ));
     }
+
     let mut u4 = [0u8; 4];
     r.read_exact(&mut u4)?;
     let dim = u32::from_le_bytes(u4) as usize;
@@ -214,6 +353,71 @@ fn load_weights_bin(path: &Path, expected_dim: usize) -> io::Result<AeWeights> {
     let w_dec = read_f32_vec(&mut r, dim * LATENT_DIM)?;
     let b_dec = read_f32_vec(&mut r, dim)?;
 
+    if is_v2 {
+        return Ok(AeWeights {
+            w_enc,
+            b_enc,
+            m_mix,
+            w_hyper,
+            b_hyper,
+            w_dec,
+            b_dec,
+            opt_we: None,
+            opt_be: None,
+            opt_mix: None,
+            opt_whyper: None,
+            opt_bhyper: None,
+            opt_wd: None,
+            opt_bd: None,
+            meta: None,
+        });
+    }
+
+    let mut u8_buf = [0u8; 8];
+    let mut f64_buf = [0u8; 8];
+    r.read_exact(&mut u8_buf)?;
+    let trained_epochs = u64::from_le_bytes(u8_buf);
+    r.read_exact(&mut u8_buf)?;
+    let best_epoch = u64::from_le_bytes(u8_buf);
+    r.read_exact(&mut u4)?;
+    let best_mse = f32::from_le_bytes(u4);
+    r.read_exact(&mut f64_buf)?;
+    let best_sat_ratio = f64::from_le_bytes(f64_buf);
+    r.read_exact(&mut f64_buf)?;
+    let best_score = f64::from_le_bytes(f64_buf);
+    r.read_exact(&mut u8_buf)?;
+    let jitter_rng = u64::from_le_bytes(u8_buf);
+    let hp = read_f32_vec(&mut r, 12)?;
+
+    let opt_we = read_adam(&mut r, w_enc.len())?;
+    let opt_be = read_adam(&mut r, LATENT_DIM)?;
+    let opt_mix = read_adam(&mut r, MIX_LEN)?;
+    let opt_whyper = read_adam(&mut r, w_hyper.len())?;
+    let opt_bhyper = read_adam(&mut r, MIX_LEN)?;
+    let opt_wd = read_adam(&mut r, w_dec.len())?;
+    let opt_bd = read_adam(&mut r, dim)?;
+
+    let meta = TrainMeta {
+        trained_epochs,
+        best_epoch,
+        best_mse,
+        best_sat_ratio,
+        best_score,
+        jitter_rng,
+        lr_enc: hp[0],
+        lr_dec: hp[1],
+        jitter_prob: hp[2],
+        jitter_scale: hp[3],
+        lambda_h2: hp[4],
+        lambda_overlap: hp[5],
+        lambda_z2: hp[6],
+        anneal_start_frac: hp[7],
+        lambda_mix: hp[8],
+        mix_rand_scale: hp[9],
+        mix_blend_eye: hp[10],
+        target_rms: hp[11],
+    };
+
     Ok(AeWeights {
         w_enc,
         b_enc,
@@ -222,7 +426,48 @@ fn load_weights_bin(path: &Path, expected_dim: usize) -> io::Result<AeWeights> {
         b_hyper,
         w_dec,
         b_dec,
+        opt_we: Some(opt_we),
+        opt_be: Some(opt_be),
+        opt_mix: Some(opt_mix),
+        opt_whyper: Some(opt_whyper),
+        opt_bhyper: Some(opt_bhyper),
+        opt_wd: Some(opt_wd),
+        opt_bd: Some(opt_bd),
+        meta: Some(meta),
     })
+}
+
+fn cap_matrix_rows_l2(m: &mut [f32], max_row_norm: f32) {
+    if max_row_norm <= 0.0 {
+        return;
+    }
+    for r in 0..LATENT_DIM {
+        let start = r * LATENT_DIM;
+        let end = start + LATENT_DIM;
+        let row = &mut m[start..end];
+        let norm2: f32 = row.iter().map(|&v| v * v).sum();
+        let norm = norm2.sqrt();
+        if norm > max_row_norm && norm > 1e-6 {
+            let scale = max_row_norm / norm;
+            for v in row.iter_mut() {
+                *v *= scale;
+            }
+        }
+    }
+}
+
+fn cap_vec_l2(v: &mut [f32], max_norm: f32) {
+    if max_norm <= 0.0 {
+        return;
+    }
+    let norm2: f32 = v.iter().map(|&x| x * x).sum();
+    let norm = norm2.sqrt();
+    if norm > max_norm && norm > 1e-6 {
+        let scale = max_norm / norm;
+        for x in v.iter_mut() {
+            *x *= scale;
+        }
+    }
 }
 
 #[derive(Clone)]
@@ -243,16 +488,6 @@ struct DenseAE {
     opt_wd: Adam1D,
     opt_bd: Adam1D,
     jitter_rng: u64,
-}
-
-impl Clone for Adam1D {
-    fn clone(&self) -> Self {
-        Self {
-            m: self.m.clone(),
-            v: self.v.clone(),
-            t: self.t,
-        }
-    }
 }
 
 impl DenseAE {
@@ -299,7 +534,7 @@ impl DenseAE {
         }
     }
 
-    fn snapshot(&self) -> AeWeights {
+    fn snapshot(&self, meta: Option<TrainMeta>) -> AeWeights {
         AeWeights {
             w_enc: self.w_enc.clone(),
             b_enc: self.b_enc.clone(),
@@ -308,10 +543,18 @@ impl DenseAE {
             b_hyper: self.b_hyper.clone(),
             w_dec: self.w_dec.clone(),
             b_dec: self.b_dec.clone(),
+            opt_we: Some(self.opt_we.clone()),
+            opt_be: Some(self.opt_be.clone()),
+            opt_mix: Some(self.opt_mix.clone()),
+            opt_whyper: Some(self.opt_whyper.clone()),
+            opt_bhyper: Some(self.opt_bhyper.clone()),
+            opt_wd: Some(self.opt_wd.clone()),
+            opt_bd: Some(self.opt_bd.clone()),
+            meta,
         }
     }
 
-    fn restore(&mut self, snap: &AeWeights) {
+    fn restore(&mut self, snap: &AeWeights, restore_optimizers: bool) {
         self.w_enc.copy_from_slice(&snap.w_enc);
         self.b_enc.copy_from_slice(&snap.b_enc);
         self.m_mix.copy_from_slice(&snap.m_mix);
@@ -319,6 +562,33 @@ impl DenseAE {
         self.b_hyper.copy_from_slice(&snap.b_hyper);
         self.w_dec.copy_from_slice(&snap.w_dec);
         self.b_dec.copy_from_slice(&snap.b_dec);
+
+        if restore_optimizers {
+            if let Some(ref o) = snap.opt_we {
+                self.opt_we = o.clone();
+            }
+            if let Some(ref o) = snap.opt_be {
+                self.opt_be = o.clone();
+            }
+            if let Some(ref o) = snap.opt_mix {
+                self.opt_mix = o.clone();
+            }
+            if let Some(ref o) = snap.opt_whyper {
+                self.opt_whyper = o.clone();
+            }
+            if let Some(ref o) = snap.opt_bhyper {
+                self.opt_bhyper = o.clone();
+            }
+            if let Some(ref o) = snap.opt_wd {
+                self.opt_wd = o.clone();
+            }
+            if let Some(ref o) = snap.opt_bd {
+                self.opt_bd = o.clone();
+            }
+            if let Some(ref m) = snap.meta {
+                self.jitter_rng = m.jitter_rng;
+            }
+        }
     }
 
     fn encode_deterministic(&self, x: &[f32]) -> Vec<f32> {
@@ -347,6 +617,7 @@ impl DenseAE {
             hyper_th[k] = th;
             m_dyn[k] = m_base[k] + HYPER_MIX_SCALE * th;
         }
+        cap_matrix_rows_l2(&mut m_dyn, MDYN_MAX_ROW_NORM);
         (m_dyn, hyper_th)
     }
 
@@ -373,7 +644,9 @@ impl DenseAE {
     }
 
     fn decode_with_mix(&self, h: &[f32], m_mix: &[f32]) -> Vec<f32> {
-        let h_mixed = mix_latent_with_matrix(h, m_mix);
+        let mut h_mixed = mix_latent_with_matrix(h, m_mix);
+        let max_norm = dynamic_hmix_max_norm(LATENT_DIM, self.dim, SAMPLE_RATE);
+        cap_vec_l2(&mut h_mixed, max_norm);
         self.decode(&h_mixed)
     }
 
@@ -404,6 +677,7 @@ impl DenseAE {
         lambda_z2: f32,
         lambda_mix: f32,
         lambda_rms: f32,
+        target_rms: f32,
     ) -> (f32, f32, f32, f32) {
         let b_len = batch.len().max(1);
         let n = b_len as f32;
@@ -459,6 +733,7 @@ impl DenseAE {
                 hth_slice[k] = th;
                 m_dyn_slice[k] = self.m_mix[k] + HYPER_MIX_SCALE * th;
             }
+            cap_matrix_rows_l2(m_dyn_slice, MDYN_MAX_ROW_NORM);
 
             let hm_slice = &mut h_mixes[bi * LATENT_DIM..(bi + 1) * LATENT_DIM];
             for r in 0..LATENT_DIM {
@@ -488,7 +763,8 @@ impl DenseAE {
             }
             let rms_x = (sum_x2 * inv_act + eps_rms).sqrt();
             let rms_y = (sum_y2 * inv_act + eps_rms).sqrt();
-            let rms_diff = rms_y - rms_x;
+            let rms_ref = if target_rms > 1e-8 { target_rms } else { rms_x };
+            let rms_diff = rms_y - rms_ref;
             let d_rms_coeff = if lambda_rms > 0.0 {
                 (2.0 * lambda_rms * rms_diff) * inv_act / rms_y
             } else {
@@ -696,19 +972,6 @@ fn matrix_stats(m: &[f32]) -> (f32, f32, f32) {
         norm2 += (v * v) as f64;
     }
     (min_v, max_v, norm2.sqrt() as f32)
-}
-
-fn limit_peak_if_needed(samples: &mut [f32], max_peak: f32) -> (f32, f32) {
-    let peak = samples.iter().fold(0.0_f32, |m, &v| m.max(v.abs()));
-    if max_peak > 0.0 && peak > max_peak {
-        let gain = max_peak / peak;
-        for s in samples.iter_mut() {
-            *s *= gain;
-        }
-        (peak, gain)
-    } else {
-        (peak, 1.0)
-    }
 }
 
 fn randomize_mix_matrix(
@@ -1012,6 +1275,70 @@ fn load_wav_pcm16(path: &Path) -> io::Result<Vec<f32>> {
     Err(io::Error::new(io::ErrorKind::InvalidData, "Missing data chunk"))
 }
 
+#[inline]
+fn soft_catch_outlier(x: f32, knee: f32) -> f32 {
+    let ax = x.abs();
+    if ax <= knee {
+        return x;
+    }
+    let sign = x.signum();
+    let over = ax - knee;
+    let span = (1.0 - knee).max(1e-4);
+    sign * (knee + span * (over / span).tanh())
+}
+
+fn normalize_fat_wave(samples: &mut [f32], target_peak: f32, lift_strength: f32) -> (f32, f32) {
+    if samples.is_empty() {
+        return (0.0, 1.0);
+    }
+
+    let peak_before = samples.iter().fold(0.0_f32, |m, &v| m.max(v.abs()));
+    if peak_before <= 1e-6 || !peak_before.is_finite() {
+        return (0.0, 1.0);
+    }
+
+    let target = target_peak.clamp(0.05, 1.0);
+    let base_gain = target / peak_before;
+
+    let win = ((SAMPLE_RATE * FAT_WAVE_ENV_MS) / 1000).max(1);
+    let alpha_attack = 1.0 - (-1.0_f32 / (win / 3).max(1) as f32).exp();
+    let alpha_release = 1.0 - (-1.0_f32 / win as f32).exp();
+
+    let mut env = peak_before;
+    let strength = lift_strength.clamp(0.0, 1.0);
+    let floor_env = peak_before * 0.08;
+
+    for s in samples.iter_mut() {
+        let ax = s.abs();
+        let alpha = if ax > env { alpha_attack } else { alpha_release };
+        env += alpha * (ax - env);
+
+        let effective_env = env.max(floor_env);
+        let raw_ratio = (peak_before / effective_env).clamp(1.0, FAT_WAVE_MAX_LIFT);
+        let excess = (raw_ratio - 1.0).max(0.0);
+        let lift = 1.0 + strength * excess.powf(0.85);
+
+        let y = *s * base_gain * lift;
+        *s = soft_catch_outlier(y, SOFT_CATCH_KNEE).clamp(-1.0, 1.0);
+    }
+
+    let peak_after_lift = samples.iter().fold(0.0_f32, |m, &v| m.max(v.abs()));
+    if peak_after_lift > target && peak_after_lift > 1e-6 {
+        let ceil_gain = target / peak_after_lift;
+        for s in samples.iter_mut() {
+            *s *= ceil_gain;
+        }
+    }
+
+    let peak_after = samples.iter().fold(0.0_f32, |m, &v| m.max(v.abs()));
+    let effective_gain = if peak_before > 0.0 {
+        peak_after / peak_before
+    } else {
+        1.0
+    };
+    (peak_after, effective_gain)
+}
+
 fn encode_wav_pcm16_bytes(sr: u32, samples: &[f32]) -> Vec<u8> {
     let data_bytes = (samples.len() * 2) as u32;
     let mut buf = Vec::with_capacity(44 + samples.len() * 2);
@@ -1305,7 +1632,7 @@ fn parse_normalize_option(body: &str) -> NormalizeOption {
 enum MorphCurve {
     Linear,
     Smoothstep,
-    Bezier,
+    HalfCircle,
 }
 
 fn parse_morph_curve(body: &str) -> MorphCurve {
@@ -1322,11 +1649,12 @@ fn parse_morph_curve(body: &str) -> MorphCurve {
                         if val.eq_ignore_ascii_case("smoothstep") {
                             return MorphCurve::Smoothstep;
                         }
-                        if val.eq_ignore_ascii_case("bezier")
+                        if val.eq_ignore_ascii_case("halfcircle")
+                            || val.eq_ignore_ascii_case("half_circle")
+                            || val.eq_ignore_ascii_case("semicircle")
                             || val.eq_ignore_ascii_case("arc")
-                            || val.eq_ignore_ascii_case("curve")
                         {
-                            return MorphCurve::Bezier;
+                            return MorphCurve::HalfCircle;
                         }
                     }
                 }
@@ -1342,7 +1670,7 @@ fn apply_morph_curve(t: f32, curve: MorphCurve) -> f32 {
     match curve {
         MorphCurve::Linear => t,
         MorphCurve::Smoothstep => t * t * (3.0 - 2.0 * t),
-        MorphCurve::Bezier => t,
+        MorphCurve::HalfCircle => t,
     }
 }
 
@@ -1362,46 +1690,70 @@ fn segment_seed(seg_idx: usize, a: &[f32], b: &[f32]) -> u64 {
     seed
 }
 
-fn bezier_curve_vec(seg_idx: usize, a: &[f32], b: &[f32], t: f32) -> Vec<f32> {
+fn halfcircle_curve_vec(seg_idx: usize, a: &[f32], b: &[f32], t: f32) -> Vec<f32> {
     let t = t.clamp(0.0, 1.0);
     let n = a.len().max(b.len());
-    let mut rng = segment_seed(seg_idx, a, b);
+    if n == 0 {
+        return Vec::new();
+    }
 
-    // Zufälliger Kontrollpunkt im Latent-Raum (links/rechts/oben/unten in beliebigen Achsen)
-    let mut ctrl = vec![0.0_f32; n];
-    let mut dot_d = 0.0_f32;
-    let mut norm2_d = 0.0_f32;
     let mut delta = vec![0.0_f32; n];
-
+    let mut norm2 = 0.0_f64;
     for i in 0..n {
         let va = a.get(i).copied().unwrap_or(0.0);
         let vb = b.get(i).copied().unwrap_or(0.0);
         let d = vb - va;
         delta[i] = d;
-        norm2_d += d * d;
-
-        let mid = 0.5 * (va + vb);
-        let rnd = splitmix64_f32(&mut rng);
-        let c = (mid + rnd * BEZIER_ARC_SCALE).clamp(-1.0, 1.0);
-        ctrl[i] = c;
-        dot_d += (c - mid) * d;
+        norm2 += (d as f64) * (d as f64);
     }
 
-    // Komponente parallel zur Strecke abziehen, damit der Bogen wirklich seitlich durch den Raum fährt
-    let inv_norm2 = if norm2_d > 1e-6 { dot_d / norm2_d } else { 0.0 };
-    let mut out = vec![0.0_f32; n];
-    let u = 1.0 - t;
-    let w_a = u * u;
-    let w_c = 2.0 * u * t;
-    let w_b = t * t;
+    let dist = norm2.sqrt() as f32;
+    if dist <= 1e-6 {
+        return lerp_vec(a, b, t);
+    }
 
+    let inv_dist = 1.0 / dist;
+    let mut u_hat = vec![0.0_f32; n];
+    for i in 0..n {
+        u_hat[i] = delta[i] * inv_dist;
+    }
+
+    let mut rng = segment_seed(seg_idx, a, b);
+    let mut ortho = vec![0.0_f32; n];
+    let mut dot = 0.0_f64;
+    for i in 0..n {
+        let r = splitmix64_f32(&mut rng);
+        ortho[i] = r;
+        dot += (r as f64) * (u_hat[i] as f64);
+    }
+
+    let dot_f32 = dot as f32;
+    let mut ortho_norm2 = 0.0_f64;
+    for i in 0..n {
+        ortho[i] -= dot_f32 * u_hat[i];
+        ortho_norm2 += (ortho[i] as f64) * (ortho[i] as f64);
+    }
+
+    if ortho_norm2 <= 1e-12 {
+        return lerp_vec(a, b, t);
+    }
+
+    let inv_ortho = 1.0 / (ortho_norm2.sqrt() as f32);
+    for v in &mut ortho {
+        *v *= inv_ortho;
+    }
+
+    let radius = 0.5 * dist;
+    let theta = std::f32::consts::PI * t;
+    let (sin_t, cos_t) = theta.sin_cos();
+
+    let mut out = vec![0.0_f32; n];
     for i in 0..n {
         let va = a.get(i).copied().unwrap_or(0.0);
         let vb = b.get(i).copied().unwrap_or(0.0);
         let mid = 0.5 * (va + vb);
-        let ortho = (ctrl[i] - mid) - inv_norm2 * delta[i];
-        let c_ortho = (mid + ortho).clamp(-1.0, 1.0);
-        out[i] = (w_a * va + w_c * c_ortho + w_b * vb).clamp(-1.0, 1.0);
+        let v = mid - radius * cos_t * u_hat[i] + radius * sin_t * ortho[i];
+        out[i] = v.clamp(-1.0, 1.0);
     }
     out
 }
@@ -1409,7 +1761,6 @@ fn bezier_curve_vec(seg_idx: usize, a: &[f32], b: &[f32], t: f32) -> Vec<f32> {
 struct GenerateStep {
     latent: Vec<f32>,
     m_mix: Option<Vec<f32>>,
-    duration_sec: Option<f32>,
     at_sec: Option<f32>,
 }
 
@@ -1420,7 +1771,7 @@ struct GenerateRequest {
     xfade_samples: usize,
     walk_slices: usize,
     morph_curve: MorphCurve,
-    normalize: NormalizeOption,
+    _normalize: NormalizeOption,
 }
 
 fn parse_steps_array(body: &str, key: &str, default_mix: &[f32]) -> Result<Vec<GenerateStep>, String> {
@@ -1479,16 +1830,12 @@ fn parse_steps_array(body: &str, key: &str, default_mix: &[f32]) -> Result<Vec<G
                                     default_mix.to_vec()
                                 }
                             });
-                            let step_dur = find_f32_key(obj_str, "duration_sec")
-                                .or_else(|| find_f32_key(obj_str, "weight"))
-                                .filter(|v| v.is_finite() && *v > 0.0);
                             let at_sec = find_f32_key(obj_str, "at_sec")
                                 .or_else(|| find_f32_key(obj_str, "t_sec"))
                                 .filter(|v| v.is_finite() && *v >= 0.0);
                             steps.push(GenerateStep {
                                 latent,
                                 m_mix,
-                                duration_sec: step_dur,
                                 at_sec,
                             });
                         }
@@ -1506,7 +1853,9 @@ fn parse_generate_request(body: &str, default_mix: &[f32]) -> Result<GenerateReq
     let chunk_samples = find_usize_key(body, "chunk_samples")
         .unwrap_or(WALK_CHUNK_SAMPLES)
         .clamp(64, SAMPLE_RATE * 10);
-    let xfade_samples = find_usize_key(body, "xfade_samples").unwrap_or(WALK_XFADE_SAMPLES);
+    let xfade_samples = find_usize_key(body, "xfade_samples")
+        .or_else(|| find_usize_key(body, "xfade"))
+        .unwrap_or(WALK_XFADE_SAMPLES);
     let fade_sec = find_f32_key(body, "fade_sec")
         .or_else(|| find_f32_key(body, "morph_fade_sec"))
         .filter(|v| v.is_finite() && *v >= 0.0);
@@ -1542,7 +1891,6 @@ fn parse_generate_request(body: &str, default_mix: &[f32]) -> Result<GenerateReq
         steps.push(GenerateStep {
             latent,
             m_mix,
-            duration_sec: None,
             at_sec: Some(0.0),
         });
     }
@@ -1554,7 +1902,7 @@ fn parse_generate_request(body: &str, default_mix: &[f32]) -> Result<GenerateReq
         xfade_samples,
         walk_slices,
         morph_curve,
-        normalize,
+        _normalize: normalize,
     })
 }
 
@@ -1575,49 +1923,37 @@ fn step_timeline_positions(steps: &[GenerateStep], total_target: usize) -> Vec<u
     }
 
     let max_idx = (total_target - 1) as f32;
-    let has_at = steps.iter().any(|s| s.at_sec.is_some());
+    let mut last_t = 0.0_f32;
+    let mut any_explicit = false;
 
-    if has_at {
-        let mut last_t = 0.0_f32;
-        let times: Vec<f32> = steps
-            .iter()
-            .enumerate()
-            .map(|(i, s)| {
-                let t = s.at_sec.unwrap_or_else(|| {
-                    if i == 0 {
-                        0.0
-                    } else {
-                        last_t + s.duration_sec.unwrap_or(1.0)
-                    }
-                });
-                last_t = t.max(last_t);
-                last_t
-            })
-            .collect();
-        let max_t = times.last().copied().unwrap_or(0.0);
-        if max_t > 1e-6 {
-            return times
-                .into_iter()
-                .map(|t| ((t / max_t) * max_idx).round() as usize)
-                .collect();
-        }
-    }
-
-    let weights: Vec<f32> = steps
+    let times: Vec<f32> = steps
         .iter()
-        .take(steps.len() - 1)
-        .map(|s| s.duration_sec.unwrap_or(1.0).max(1e-4))
+        .enumerate()
+        .map(|(i, s)| {
+            let t = match s.at_sec {
+                Some(v) => {
+                    any_explicit = true;
+                    v
+                }
+                None => i as f32,
+            };
+            last_t = t.max(last_t);
+            last_t
+        })
         .collect();
-    let w_sum: f32 = weights.iter().sum::<f32>().max(1e-4);
 
-    let mut pos_list = Vec::with_capacity(steps.len());
-    let mut acc = 0.0_f32;
-    pos_list.push(0);
-    for w in weights {
-        acc += w / w_sum;
-        pos_list.push((acc * max_idx).round() as usize);
+    let max_t = times.last().copied().unwrap_or(0.0);
+    if any_explicit && max_t > 1e-6 {
+        times
+            .into_iter()
+            .map(|t| ((t / max_t) * max_idx).round() as usize)
+            .collect()
+    } else {
+        let denom = (steps.len() - 1) as f32;
+        (0..steps.len())
+            .map(|i| ((i as f32 / denom) * max_idx).round() as usize)
+            .collect()
     }
-    pos_list
 }
 
 fn sample_step_lerp(
@@ -1652,7 +1988,7 @@ fn sample_step_lerp(
     let sb = &steps[seg_idx + 1];
 
     let h = match curve {
-        MorphCurve::Bezier => bezier_curve_vec(seg_idx, &sa.latent, &sb.latent, raw_t),
+        MorphCurve::HalfCircle => halfcircle_curve_vec(seg_idx, &sa.latent, &sb.latent, raw_t),
         MorphCurve::Linear | MorphCurve::Smoothstep => lerp_vec(&sa.latent, &sb.latent, local_t),
     };
     let ma = sa.m_mix.as_deref().unwrap_or(&ae.m_mix);
@@ -1712,7 +2048,7 @@ fn render_steps_wav(
     ae: &DenseAE,
     req: &GenerateRequest,
     _slice_latents: &[Vec<f32>],
-    slice_rms: &[f32],
+    _slice_rms: &[f32],
 ) -> (Vec<f32>, f32, f32) {
     let slice_len = ae.dim.max(1);
     let walk_slices = req.walk_slices.max(1);
@@ -1726,10 +2062,6 @@ fn render_steps_wav(
     let mut guard = 0usize;
     let max_iters = (total_target / 32).max(16) + 16;
 
-    let mut prev_h: Option<Vec<f32>> = None;
-    let mut stuck_count = 0usize;
-    let mut drift_phase = 0.0_f32;
-
     while pos < total_target && guard < max_iters {
         guard += 1;
 
@@ -1737,33 +2069,11 @@ fn render_steps_wav(
         let look_ahead = (pos + SAMPLE_RATE / 4).min(total_target.saturating_sub(1));
 
         let (h_prev, _) = sample_step_lerp(ae, &req.steps, &step_pos, look_back, req.morph_curve);
-        let (mut h_cur, _m_interp) = sample_step_lerp(ae, &req.steps, &step_pos, pos, req.morph_curve);
+        let (h_cur, m_interp) = sample_step_lerp(ae, &req.steps, &step_pos, pos, req.morph_curve);
         let (h_next, _) = sample_step_lerp(ae, &req.steps, &step_pos, look_ahead, req.morph_curve);
 
-        if let Some(ref ph) = prev_h {
-            if latent_delta(ph, &h_cur) < STUCK_DELTA_EPS {
-                stuck_count += 1;
-            } else {
-                stuck_count = 0;
-            }
-        }
-        if stuck_count >= MAX_STUCK_CHUNKS {
-            drift_phase += 0.45;
-            for (j, v) in h_cur.iter_mut().enumerate() {
-                let nudge = 0.06 * ((drift_phase + j as f32 * 0.7).sin());
-                *v = (*v + nudge).clamp(-1.0, 1.0);
-            }
-        }
-        prev_h = Some(h_cur.clone());
-
         let (seg_len, ov, hop) = morph_window_params(req, slice_len, &h_prev, &h_cur, &h_next);
-
-        let m_base = req
-            .steps
-            .first()
-            .and_then(|s| s.m_mix.as_deref())
-            .unwrap_or(&ae.m_mix);
-        let seg = ae.decode_with_hyper_base(&h_cur, m_base);
+        let seg = ae.decode_with_hyper_base(&h_cur, &m_interp);
         let n = seg.len().min(seg_len).min(out.len().saturating_sub(pos));
 
         for i in 0..n {
@@ -1792,72 +2102,11 @@ fn render_steps_wav(
         }
     }
 
-    // 1. Einmaliger Grundabgleich auf Ziel-RMS der Slices
-    let mut gain = 1.0_f32;
-    let valid_rms: Vec<f32> = slice_rms
-        .iter()
-        .copied()
-        .filter(|r| r.is_finite() && *r > 1e-8)
-        .collect();
-    let target_rms = if !valid_rms.is_empty() {
-        Some(valid_rms.iter().sum::<f32>() / valid_rms.len() as f32)
-    } else {
-        None
+    let target_peak = match req._normalize {
+        NormalizeOption::Peak(t) => t,
+        NormalizeOption::Off => PERM_TARGET_PEAK,
     };
-
-    if let (Some(t_rms), true) = (target_rms, final_len > 0) {
-        let out_rms = compute_rms(&out, final_len);
-        if out_rms > 1e-8 {
-            let rms_gain = (t_rms / out_rms).clamp(0.5, 3.0);
-            for s in out.iter_mut() {
-                *s *= rms_gain;
-            }
-            gain *= rms_gain;
-        }
-    }
-
-    // 2. Träges Level-Riding gegen "Badewannen"-Täler (Fenster ~0.5s, eng geclampt)
-    if let (Some(t_rms), true) = (target_rms, final_len > SAMPLE_RATE) {
-        let win = (SAMPLE_RATE / 2).max(256);
-        let hop = (win / 2).max(128);
-        let num_frames = (final_len + hop - 1) / hop;
-        let mut frame_gains = vec![1.0_f32; num_frames];
-
-        let floor_rms = t_rms * 0.18;
-        for (fi, fg) in frame_gains.iter_mut().enumerate() {
-            let start = fi * hop;
-            let end = (start + win).min(final_len);
-            let local_rms = compute_rms(&out[start..end], end - start);
-            if local_rms > floor_rms {
-                let ratio = (t_rms / local_rms).powf(0.55);
-                *fg = ratio.clamp(0.80, 1.85);
-            }
-        }
-
-        let mut smooth = frame_gains[0];
-        for fg in frame_gains.iter_mut() {
-            smooth = 0.85 * smooth + 0.15 * (*fg);
-            *fg = smooth;
-        }
-
-        for i in 0..final_len {
-            let fpos = i as f32 / hop as f32;
-            let i0 = (fpos.floor() as usize).min(num_frames - 1);
-            let i1 = (i0 + 1).min(num_frames - 1);
-            let frac = fpos - i0 as f32;
-            let g = (1.0 - frac) * frame_gains[i0] + frac * frame_gains[i1];
-            out[i] *= g;
-        }
-    }
-
-    let peak = match req.normalize {
-        NormalizeOption::Peak(max_peak) => {
-            let (p, lim_gain) = limit_peak_if_needed(&mut out, max_peak);
-            gain *= lim_gain;
-            p.min(max_peak)
-        }
-        NormalizeOption::Off => out.iter().fold(0.0_f32, |m, &v| m.max(v.abs())),
-    };
+    let (peak, gain) = normalize_fat_wave(&mut out, target_peak, FAT_WAVE_LIFT_STRENGTH);
     (out, peak, gain)
 }
 
@@ -2071,8 +2320,10 @@ fn handle_client(mut stream: TcpStream, state: Arc<ServerState>) {
                 })
                 .collect();
             let json = format!(
-                "{{\"loaded_from_weights\":{},\"wav_path\":{},\"slices_path\":{},\"slice_dim\":{},\"latent_dim\":{},\"sample_rate\":{},\"epochs_configured\":{},\"best_checkpoint\":{{\"epoch\":{},\"mse\":{:.6e},\"sat_ratio\":{:.6},\"score\":{:.6e}}},\"m_mix_stats\":{{\"min\":{:.4},\"max\":{:.4},\"frob_norm\":{:.4}}},\"epochs\":[{}]}}",
+                "{{\"loaded_from_weights\":{},\"resumed_training\":{},\"total_trained_epochs\":{},\"wav_path\":{},\"slices_path\":{},\"slice_dim\":{},\"latent_dim\":{},\"sample_rate\":{},\"epochs_configured\":{},\"best_checkpoint\":{{\"epoch\":{},\"mse\":{:.6e},\"sat_ratio\":{:.6},\"score\":{:.6e}}},\"m_mix_stats\":{{\"min\":{:.4},\"max\":{:.4},\"frob_norm\":{:.4}}},\"epochs\":[{}]}}",
                 r.loaded_from_weights,
+                r.resumed_training,
+                r.total_trained_epochs,
                 json_escape(&r.wav_path),
                 json_escape(&r.slices_path),
                 r.slice_dim,
@@ -2130,10 +2381,13 @@ fn run_http_server(bind_addr: &str, state: Arc<ServerState>) -> io::Result<()> {
 fn main() {
     let args: Vec<String> = env::args().skip(1).collect();
     let wav_path = args.first().expect(
-        "Usage: krnl <data.wav> [epochs] [lr_enc] [lr_dec] [jitter_prob] [jitter_scale] [lambda_h2] [slices.json] [lambda_overlap] [lambda_z2] [enc_init_scale] [anneal_start_frac] [lambda_mix] [mix_rand_scale] [mix_blend_eye] [--serve [bind_addr]]",
+        "Usage: krnl <data.wav> [epochs] [lr_enc] [lr_dec] [jitter_prob] [jitter_scale] [lambda_h2] [slices.json] [lambda_overlap] [lambda_z2] [enc_init_scale] [anneal_start_frac] [lambda_mix] [mix_rand_scale] [mix_blend_eye] [--resume [extra_epochs]] [--serve [bind_addr]]",
     );
 
     let mut serve_addr: Option<String> = None;
+    let mut resume_training = false;
+    let mut resume_epochs: Option<usize> = None;
+
     let mut i = 1usize;
     while i < args.len() {
         if args[i] == "--serve" {
@@ -2143,37 +2397,51 @@ fn main() {
                 .cloned()
                 .unwrap_or_else(|| "127.0.0.1:8080".to_string());
             serve_addr = Some(addr);
-            break;
+            i += 1;
+            continue;
+        }
+        if args[i] == "--resume" || args[i] == "--continue" {
+            resume_training = true;
+            if let Some(next) = args.get(i + 1) {
+                if !next.starts_with("--") {
+                    if let Ok(n) = next.parse::<usize>() {
+                        resume_epochs = Some(n.max(1));
+                        i += 1;
+                    }
+                }
+            }
+            i += 1;
+            continue;
         }
         i += 1;
     }
 
-    let epochs: usize = args.get(1).and_then(|s| s.parse().ok()).unwrap_or(3000);
-    let lr_enc: f32 = args.get(2).and_then(|s| s.parse().ok()).unwrap_or(8e-5);
-    let lr_dec: f32 = args.get(3).and_then(|s| s.parse().ok()).unwrap_or(2e-4);
-    let jitter_prob: f32 = args.get(4).and_then(|s| s.parse().ok()).unwrap_or(0.7);
-    let jitter_scale: f32 = args.get(5).and_then(|s| s.parse().ok()).unwrap_or(0.08);
-    let lambda_h2: f32 = args.get(6).and_then(|s| s.parse().ok()).unwrap_or(2e-4);
+    let mut epochs: usize = args.get(1).and_then(|s| s.parse().ok()).unwrap_or(3000);
+    let mut lr_enc: f32 = args.get(2).and_then(|s| s.parse().ok()).unwrap_or(8e-5);
+    let mut lr_dec: f32 = args.get(3).and_then(|s| s.parse().ok()).unwrap_or(2e-4);
+    let mut jitter_prob: f32 = args.get(4).and_then(|s| s.parse().ok()).unwrap_or(0.7);
+    let mut jitter_scale: f32 = args.get(5).and_then(|s| s.parse().ok()).unwrap_or(0.08);
+    let mut lambda_h2: f32 = args.get(6).and_then(|s| s.parse().ok()).unwrap_or(2e-4);
     let slices_path = args
         .get(7)
         .filter(|s| !s.starts_with("--"))
         .cloned()
         .unwrap_or_else(|| "slices.json".to_string());
-    let lambda_overlap: f32 = args.get(8).and_then(|s| s.parse().ok()).unwrap_or(0.2);
-    let lambda_z2: f32 = args.get(9).and_then(|s| s.parse().ok()).unwrap_or(0.005);
+    let mut lambda_overlap: f32 = args.get(8).and_then(|s| s.parse().ok()).unwrap_or(0.2);
+    let mut lambda_z2: f32 = args.get(9).and_then(|s| s.parse().ok()).unwrap_or(0.005);
     let enc_init_scale: f32 = args.get(10).and_then(|s| s.parse().ok()).unwrap_or(0.1);
-    let anneal_start_frac: f32 = args
+    let mut anneal_start_frac: f32 = args
         .get(11)
         .and_then(|s| s.parse().ok())
         .unwrap_or(0.4_f32)
         .clamp(0.0_f32, 0.95_f32);
-    let lambda_mix: f32 = args.get(12).and_then(|s| s.parse().ok()).unwrap_or(1e-3);
-    let mix_rand_scale: f32 = args
+    let mut lambda_mix: f32 = args.get(12).and_then(|s| s.parse().ok()).unwrap_or(1e-3);
+    let mut mix_rand_scale: f32 = args
         .get(13)
         .and_then(|s| s.parse().ok())
         .unwrap_or(0.08_f32)
         .max(0.0_f32);
-    let mix_blend_eye: f32 = args
+    let mut mix_blend_eye: f32 = args
         .get(14)
         .and_then(|s| s.parse().ok())
         .unwrap_or(0.15_f32)
@@ -2251,18 +2519,34 @@ fn main() {
         .map(|(s, &len)| compute_rms(s, len))
         .collect();
 
+    let mut target_rms = {
+        let valid: Vec<f32> = slice_rms
+            .iter()
+            .copied()
+            .filter(|r| r.is_finite() && *r > 1e-8)
+            .collect();
+        if valid.is_empty() {
+            0.0_f32
+        } else {
+            valid.iter().sum::<f32>() / valid.len() as f32
+        }
+    };
+
     let batch: Vec<&[f32]> = slices.iter().map(Vec::as_slice).collect();
     let mut ae = DenseAE::new(slice_dim, BEST_SEED, enc_init_scale);
     let weights_path = Path::new(WEIGHTS_FILE);
 
+    let mut loaded_snap: Option<AeWeights> = None;
     let loaded_weights = if weights_path.exists() {
         match load_weights_bin(weights_path, slice_dim) {
             Ok(w) => {
-                ae.restore(&w);
+                let has_opt = w.opt_we.is_some();
+                ae.restore(&w, resume_training && has_opt);
                 println!(
-                    "Loaded: {} (dim={}, latent={}) -> skipping training",
-                    WEIGHTS_FILE, slice_dim, LATENT_DIM
+                    "Loaded: {} (dim={}, latent={}, optimizer_state={})",
+                    WEIGHTS_FILE, slice_dim, LATENT_DIM, has_opt
                 );
+                loaded_snap = Some(w);
                 true
             }
             Err(e) => {
@@ -2277,17 +2561,72 @@ fn main() {
         false
     };
 
+    let should_train = !loaded_weights || resume_training;
     let mut epoch_logs: Vec<TrainEpochLog> = Vec::new();
     let mut best_ep = 0usize;
     let mut best_mse = f32::INFINITY;
-    let mut best_sat_ratio = 0.0_f64;
+    let mut best_sat_ratio = 1.0_f64;
     let mut best_score = f64::INFINITY;
+    let mut prior_epochs = 0usize;
 
-    if !loaded_weights {
+    if let Some(ref w) = loaded_snap {
+        if let Some(ref m) = w.meta {
+            prior_epochs = m.trained_epochs as usize;
+            best_ep = m.best_epoch as usize;
+            best_mse = m.best_mse;
+            best_sat_ratio = m.best_sat_ratio;
+            best_score = m.best_score;
+
+            if resume_training {
+                if args.get(2).is_none() {
+                    lr_enc = m.lr_enc;
+                }
+                if args.get(3).is_none() {
+                    lr_dec = m.lr_dec;
+                }
+                if args.get(4).is_none() {
+                    jitter_prob = m.jitter_prob;
+                }
+                if args.get(5).is_none() {
+                    jitter_scale = m.jitter_scale;
+                }
+                if args.get(6).is_none() {
+                    lambda_h2 = m.lambda_h2;
+                }
+                if args.get(8).is_none() {
+                    lambda_overlap = m.lambda_overlap;
+                }
+                if args.get(9).is_none() {
+                    lambda_z2 = m.lambda_z2;
+                }
+                if args.get(11).is_none() {
+                    anneal_start_frac = m.anneal_start_frac;
+                }
+                if args.get(12).is_none() {
+                    lambda_mix = m.lambda_mix;
+                }
+                if args.get(13).is_none() {
+                    mix_rand_scale = m.mix_rand_scale;
+                }
+                if args.get(14).is_none() {
+                    mix_blend_eye = m.mix_blend_eye;
+                }
+                if m.target_rms > 1e-8 {
+                    target_rms = m.target_rms;
+                }
+                if let Some(extra) = resume_epochs {
+                    epochs = extra;
+                }
+            }
+        }
+    }
+
+    if should_train {
         let anneal_start_ep = ((epochs as f32) * anneal_start_frac).round() as usize;
 
         println!(
-            "Full-Batch: {} ({:.2}s) -> {} tanh -> hyper-mix({}x{}, scale={:.2}) -> {} | slices={} | seed=0x{:016X} epochs={} (anneal@{}) lr_enc={:.1e} lr_dec={:.1e} jitter(p={:.2}, s={:.3}) lambda_h2={:.1e} pull={:.3} z2={:.3} mix_reg={:.1e} mix_rand={:.3} blend_I={:.2} enc_init={:.2} rms={:.3}",
+            "{}: {} ({:.2}s) -> {} tanh -> hyper-mix({}x{}, scale={:.2}) -> {} | prior_ep={} add_ep={} (anneal@{}) lr_enc={:.1e} lr_dec={:.1e} jitter(p={:.2}, s={:.3}) lambda_h2={:.1e} pull={:.3} z2={:.3} mix_reg={:.1e}",
+            if resume_training && loaded_weights { "Resume-Train" } else { "Full-Batch" },
             slice_dim,
             slice_dim as f64 / SAMPLE_RATE as f64,
             LATENT_DIM,
@@ -2295,8 +2634,7 @@ fn main() {
             LATENT_DIM,
             HYPER_MIX_SCALE,
             slice_dim,
-            slices.len(),
-            BEST_SEED,
+            prior_epochs,
             epochs,
             anneal_start_ep,
             lr_enc,
@@ -2307,20 +2645,16 @@ fn main() {
             lambda_overlap,
             lambda_z2,
             lambda_mix,
-            mix_rand_scale,
-            mix_blend_eye,
-            enc_init_scale,
-            LAMBDA_RMS
         );
 
-        let mut best_snap: Option<AeWeights> = None;
-        best_sat_ratio = 1.0_f64;
+        let mut best_snap: Option<AeWeights> = loaded_snap.clone();
 
-        for ep in 1..=epochs {
-            let progress = if ep <= anneal_start_ep || epochs <= anneal_start_ep {
+        for step in 1..=epochs {
+            let total_ep = prior_epochs + step;
+            let progress = if step <= anneal_start_ep || epochs <= anneal_start_ep {
                 0.0
             } else {
-                (ep - anneal_start_ep) as f32 / (epochs - anneal_start_ep).max(1) as f32
+                (step - anneal_start_ep) as f32 / (epochs - anneal_start_ep).max(1) as f32
             };
 
             let cur_pull = exp_anneal(lambda_overlap, 0.01, progress);
@@ -2345,6 +2679,7 @@ fn main() {
                 cur_z2,
                 cur_mix_reg,
                 LAMBDA_RMS,
+                target_rms,
             );
 
             let mut sat_total = 0usize;
@@ -2362,26 +2697,66 @@ fn main() {
             let score = (mse as f64) * (1.0 + 10.0 * sat_ratio);
             if score < best_score {
                 best_score = score;
-                best_snap = Some(ae.snapshot());
-                best_ep = ep;
+                best_ep = total_ep;
                 best_mse = mse;
                 best_sat_ratio = sat_ratio;
+                let meta = TrainMeta {
+                    trained_epochs: total_ep as u64,
+                    best_epoch: best_ep as u64,
+                    best_mse,
+                    best_sat_ratio,
+                    best_score,
+                    jitter_rng: ae.jitter_rng,
+                    lr_enc,
+                    lr_dec,
+                    jitter_prob,
+                    jitter_scale,
+                    lambda_h2,
+                    lambda_overlap,
+                    lambda_z2,
+                    anneal_start_frac,
+                    lambda_mix,
+                    mix_rand_scale,
+                    mix_blend_eye,
+                    target_rms,
+                };
+                best_snap = Some(ae.snapshot(Some(meta)));
             }
 
-            if ep % SAVE_EVERY_EPOCHS == 0 {
-                let snap = ae.snapshot();
+            if step % SAVE_EVERY_EPOCHS == 0 {
+                let meta = TrainMeta {
+                    trained_epochs: total_ep as u64,
+                    best_epoch: best_ep as u64,
+                    best_mse: if best_mse.is_finite() { best_mse } else { mse },
+                    best_sat_ratio,
+                    best_score: if best_score.is_finite() { best_score } else { score },
+                    jitter_rng: ae.jitter_rng,
+                    lr_enc,
+                    lr_dec,
+                    jitter_prob,
+                    jitter_scale,
+                    lambda_h2,
+                    lambda_overlap,
+                    lambda_z2,
+                    anneal_start_frac,
+                    lambda_mix,
+                    mix_rand_scale,
+                    mix_blend_eye,
+                    target_rms,
+                };
+                let snap = ae.snapshot(Some(meta));
                 save_weights_bin(weights_path, slice_dim, &snap)
                     .expect("Failed to save weights.bin checkpoint");
-                println!("Saved checkpoint: {} @ ep {}", WEIGHTS_FILE, ep);
+                println!("Saved checkpoint: {} @ ep {}", WEIGHTS_FILE, total_ep);
             }
 
-            if ep == 1 || ep == 10 || ep % 25 == 0 || ep == epochs {
+            if step == 1 || step == 10 || step % 25 == 0 || step == epochs {
                 println!(
                     "ep {:>4} | mse {:.4e} | mean(h^2) {:.4} | pull {:.4} | max|z| {:.2} | sat {:.2} | p_cur {:.4}",
-                    ep, mse, h2_mean, pull_mean, max_abs_z, sat_ratio, cur_pull
+                    total_ep, mse, h2_mean, pull_mean, max_abs_z, sat_ratio, cur_pull
                 );
                 epoch_logs.push(TrainEpochLog {
-                    epoch: ep,
+                    epoch: total_ep,
                     mse,
                     mean_h2: h2_mean,
                     pull: pull_mean,
@@ -2392,15 +2767,38 @@ fn main() {
             }
         }
 
+        let final_total_ep = prior_epochs + epochs;
         if let Some(ref snap) = best_snap {
-            ae.restore(snap);
-            save_weights_bin(weights_path, slice_dim, snap)
+            ae.restore(snap, true);
+            let mut final_snap = snap.clone();
+            final_snap.meta = Some(TrainMeta {
+                trained_epochs: final_total_ep as u64,
+                best_epoch: best_ep as u64,
+                best_mse: if best_mse.is_finite() { best_mse } else { 0.0 },
+                best_sat_ratio,
+                best_score: if best_score.is_finite() { best_score } else { 0.0 },
+                jitter_rng: ae.jitter_rng,
+                lr_enc,
+                lr_dec,
+                jitter_prob,
+                jitter_scale,
+                lambda_h2,
+                lambda_overlap,
+                lambda_z2,
+                anneal_start_frac,
+                lambda_mix,
+                mix_rand_scale,
+                mix_blend_eye,
+                target_rms,
+            });
+            save_weights_bin(weights_path, slice_dim, &final_snap)
                 .expect("Failed to save best weights.bin checkpoint");
             println!(
-                "Best checkpoint @ ep {} | mse {:.4e} | sat_ratio {:.3} | score {:.4e} -> {}",
-                best_ep, best_mse, best_sat_ratio, best_score, WEIGHTS_FILE
+                "Best checkpoint @ ep {} (total_ep={}) | mse {:.4e} | sat_ratio {:.3} | score {:.4e} -> {}",
+                best_ep, final_total_ep, best_mse, best_sat_ratio, best_score, WEIGHTS_FILE
             );
         }
+        prior_epochs = final_total_ep;
     }
 
     let (m_min, m_max, m_norm) = matrix_stats(&ae.m_mix);
@@ -2446,6 +2844,8 @@ fn main() {
         let neuroloop_html_path = resolve_neuroloop_html_path();
         let report = TrainReport {
             loaded_from_weights: loaded_weights,
+            resumed_training: resume_training && loaded_weights,
+            total_trained_epochs: prior_epochs,
             wav_path: wav_path.clone(),
             slices_path,
             slice_dim,
@@ -2454,7 +2854,7 @@ fn main() {
             epochs_configured: epochs,
             best_epoch: best_ep,
             best_mse: if best_mse.is_finite() { best_mse } else { 0.0 },
-            best_sat_ratio,
+            best_sat_ratio: if best_sat_ratio.is_finite() { best_sat_ratio } else { 0.0 },
             best_score: if best_score.is_finite() { best_score } else { 0.0 },
             m_mix_min: m_min,
             m_mix_max: m_max,
