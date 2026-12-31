@@ -1301,8 +1301,8 @@ fn normalize_fat_wave(samples: &mut [f32], target_peak: f32, lift_strength: f32)
     let base_gain = target / peak_before;
 
     let win = ((SAMPLE_RATE * FAT_WAVE_ENV_MS) / 1000).max(1);
-    let alpha_attack = 1.0 - (-1.0_f32 / (win / 3).max(1) as f32).exp();
-    let alpha_release = 1.0 - (-1.0_f32 / win as f32).exp();
+    let alpha_attack = 1.0 - (-1.0_f32 / (win / 3).max(1) as f32).exp2();
+    let alpha_release = 1.0 - (-1.0_f32 / win as f32).exp2();
 
     let mut env = peak_before;
     let strength = lift_strength.clamp(0.0, 1.0);
