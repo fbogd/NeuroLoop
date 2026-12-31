@@ -3106,7 +3106,7 @@
 
       document.getElementById("btn-mode-camera").addEventListener("click", () => setInteractionMode("camera"));
       document.getElementById("btn-mode-point").addEventListener("click", () => setInteractionMode("point"));
-      document.getElementById("btn-zoom-in").addEventListener("click", () => { state.camZoom = Math.min(5, state.camZoom * 1.25); state.dirtyCloud = true; });
+      document.getElementById("btn-zoom-in").addEventListener("click", () => { state.camZoom = Math.min(64, state.camZoom * 1.25); state.dirtyCloud = true; });
       document.getElementById("btn-zoom-out").addEventListener("click", () => { state.camZoom = Math.max(0.35, state.camZoom / 1.25); state.dirtyCloud = true; });
       document.getElementById("btn-reset-view").addEventListener("click", () => {
         state.camYaw = 0.62;
@@ -3159,7 +3159,7 @@
           const pts = [...state.activePointers.values()];
           const dist = Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y);
           const mid = { x: (pts[0].x + pts[1].x) * 0.5, y: (pts[0].y + pts[1].y) * 0.5 };
-          state.camZoom = Math.max(0.35, Math.min(5, state.pinchStartZoom * (dist / Math.max(1, state.pinchStartDist))));
+          state.camZoom = Math.max(0.35, Math.min(64, state.pinchStartZoom * (dist / Math.max(1, state.pinchStartDist))));
           if (state.pinchLastMid) {
             state.camPanX += mid.x - state.pinchLastMid.x;
             state.camPanY += mid.y - state.pinchLastMid.y;
