@@ -12,10 +12,10 @@ The net, an AutoEncoder with Dynamic Channel Mixing as Hyper-Net (similar to Att
 
 The fun thing here is, although the net is capable of learning many songs, cool results can be generated with only 1 song as training data:
 
-- [Bones - DellGriffith](./audio/dellgriffith.wav) 
-- [Chrissy Jeey - Als du gingst](./audio/alsdugingst.wav)
+- [Bones - DellGriffith](./audio/bones_dellgriffith_neuroloop_morph.wav)
+- [Chrissy Jeey - Als du gingst](./audio/alsdugingst_neuroloop_morph.wav)
 
-The results are somewhat dreamy, collage like, and they differ from the original, because all learned slices influenced each other, you can hear it in rhythmic morphs and blends. This way, you turn your favorite songs into meditative loops with the highlights. Another use case is beat production, if you want to give your audio stems some morphy tunes. 
+The results are somewhat dreamy, collage like, and they differ from the original, because all learned slices influenced each other, you can hear it in rhythmic morphs and blends. Play with the tempo in the frontend, this way, you turn your favorite songs into meditative loops with the highlights. Another cool use case is beat production, if you want to give your audio stems some morphy tunes. 
 
 ## Run it 
 
